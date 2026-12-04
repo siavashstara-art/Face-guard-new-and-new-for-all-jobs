@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_afrina_logo"
+        android:drawable="@drawable/ic_facecard_brand"
         android:gravity="center" />
 </layer-list>

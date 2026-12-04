@@ -7,6 +7,27 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+import com.example.afrina.facecard.data.local.BusinessDao
+import com.example.afrina.facecard.data.local.BusinessEntity
+import com.example.afrina.facecard.data.local.BusinessPhotoDao
+import com.example.afrina.facecard.data.local.BusinessPhotoEntity
+import com.example.afrina.facecard.data.local.CommissionSettlementDao
+import com.example.afrina.facecard.data.local.CommissionSettlementEntity
+import com.example.afrina.facecard.data.local.CrmInteractionDao
+import com.example.afrina.facecard.data.local.CrmInteractionEntity
+import com.example.afrina.facecard.data.local.OwnershipRequestDao
+import com.example.afrina.facecard.data.local.OwnershipRequestEntity
+import com.example.afrina.facecard.data.local.SalonAppointmentDao
+import com.example.afrina.facecard.data.local.SalonAppointmentEntity
+import com.example.afrina.facecard.data.local.SalonCustomerDao
+import com.example.afrina.facecard.data.local.SalonCustomerEntity
+import com.example.afrina.facecard.data.local.SalonServiceDao
+import com.example.afrina.facecard.data.local.SalonServiceEntity
+import com.example.afrina.facecard.data.local.SalonStaffDao
+import com.example.afrina.facecard.data.local.SalonStaffEntity
+import com.example.afrina.facecard.data.local.VisitorVisitDao
+import com.example.afrina.facecard.data.local.VisitorVisitEntity
+
 @Database(
     entities = [
         ProjectEntity::class,
@@ -23,8 +44,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DigitalTwinProfileEntity::class,
         CustomerOnboardingEntity::class,
         SharedMemoryEntity::class,
+        BusinessEntity::class,
+        BusinessPhotoEntity::class,
+        VisitorVisitEntity::class,
+        SalonCustomerEntity::class,
+        SalonServiceEntity::class,
+        SalonStaffEntity::class,
+        SalonAppointmentEntity::class,
+        CommissionSettlementEntity::class,
+        CrmInteractionEntity::class,
+        OwnershipRequestEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AfrinaDatabase : RoomDatabase() {
@@ -41,6 +72,16 @@ abstract class AfrinaDatabase : RoomDatabase() {
     abstract fun digitalTwinDao(): DigitalTwinProfileDao
     abstract fun customerOnboardingDao(): CustomerOnboardingDao
     abstract fun sharedMemoryDao(): SharedMemoryDao
+    abstract fun businessDao(): BusinessDao
+    abstract fun businessPhotoDao(): BusinessPhotoDao
+    abstract fun visitorVisitDao(): VisitorVisitDao
+    abstract fun salonCustomerDao(): SalonCustomerDao
+    abstract fun salonServiceDao(): SalonServiceDao
+    abstract fun salonStaffDao(): SalonStaffDao
+    abstract fun salonAppointmentDao(): SalonAppointmentDao
+    abstract fun commissionSettlementDao(): CommissionSettlementDao
+    abstract fun crmInteractionDao(): CrmInteractionDao
+    abstract fun ownershipRequestDao(): OwnershipRequestDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -240,13 +281,224 @@ abstract class AfrinaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_businesses` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `normalizedSignature` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `province` TEXT NOT NULL,
+                        `city` TEXT NOT NULL,
+                        `neighborhood` TEXT NOT NULL,
+                        `fullAddress` TEXT NOT NULL,
+                        `phoneNumber` TEXT,
+                        `websiteOrPublicContact` TEXT,
+                        `logoPhotoId` TEXT,
+                        `coverPhotoId` TEXT,
+                        `primaryColorHex` TEXT NOT NULL,
+                        `accentColorHex` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `verificationStatus` TEXT NOT NULL,
+                        `visitorNotes` TEXT NOT NULL,
+                        `ownerStatus` TEXT NOT NULL,
+                        `ownerName` TEXT,
+                        `ownerPhone` TEXT,
+                        `visitorStatus` TEXT NOT NULL,
+                        `subscriptionPlan` TEXT NOT NULL,
+                        `isDirectorySeed` INTEGER NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_fc_businesses_normalizedSignature` ON `fc_businesses` (`normalizedSignature`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_businesses_category` ON `fc_businesses` (`category`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_businesses_neighborhood` ON `fc_businesses` (`neighborhood`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_business_photos` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `localFilePath` TEXT NOT NULL,
+                        `caption` TEXT NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_business_photos_businessId` ON `fc_business_photos` (`businessId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_visitor_visits` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `visitorId` TEXT NOT NULL,
+                        `visitorName` TEXT NOT NULL,
+                        `visitStatus` TEXT NOT NULL,
+                        `contactPersonName` TEXT NOT NULL,
+                        `contactPhone` TEXT NOT NULL,
+                        `meetingNotes` TEXT NOT NULL,
+                        `followUpEpochMs` INTEGER,
+                        `recommendedPlan` TEXT NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        `visitedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_visitor_visits_businessId` ON `fc_visitor_visits` (`businessId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_customers` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `fullName` TEXT NOT NULL,
+                        `phone` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `tagsCsv` TEXT NOT NULL,
+                        `lastVisitEpochMs` INTEGER,
+                        `followUpAtEpochMs` INTEGER,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_customers_businessId` ON `fc_customers` (`businessId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_services` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `durationMinutes` INTEGER NOT NULL,
+                        `priceToman` INTEGER NOT NULL,
+                        `isAvailable` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_services_businessId` ON `fc_services` (`businessId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_staff` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `fullName` TEXT NOT NULL,
+                        `roleTitle` TEXT NOT NULL,
+                        `scheduleSummary` TEXT NOT NULL,
+                        `assignedServiceIdsCsv` TEXT NOT NULL,
+                        `commissionPercent` REAL NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_staff_businessId` ON `fc_staff` (`businessId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_appointments` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `customerId` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `staffId` TEXT NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `serviceId` TEXT NOT NULL,
+                        `serviceTitle` TEXT NOT NULL,
+                        `startEpochMs` INTEGER NOT NULL,
+                        `endEpochMs` INTEGER NOT NULL,
+                        `priceToman` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_appointments_businessId` ON `fc_appointments` (`businessId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_appointments_staffId_startEpochMs` ON `fc_appointments` (`staffId`, `startEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_commission_settlements` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `staffId` TEXT NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `appointmentId` TEXT NOT NULL,
+                        `grossAmountToman` INTEGER NOT NULL,
+                        `commissionPercent` REAL NOT NULL,
+                        `commissionAmountToman` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `settledAtEpochMs` INTEGER,
+                        `note` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_commission_settlements_businessId` ON `fc_commission_settlements` (`businessId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_commission_settlements_staffId` ON `fc_commission_settlements` (`staffId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_crm_interactions` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `customerId` TEXT NOT NULL,
+                        `channel` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `followUpEpochMs` INTEGER,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_crm_interactions_businessId` ON `fc_crm_interactions` (`businessId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_crm_interactions_customerId` ON `fc_crm_interactions` (`customerId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fc_ownership_requests` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `applicantName` TEXT NOT NULL,
+                        `applicantPhone` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `reviewerNote` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fc_ownership_requests_businessId` ON `fc_ownership_requests` (`businessId`)")
+            }
+        }
+
         fun build(context: Context, databaseName: String = "afrina_phase0.db"): AfrinaDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 AfrinaDatabase::class.java,
                 databaseName,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

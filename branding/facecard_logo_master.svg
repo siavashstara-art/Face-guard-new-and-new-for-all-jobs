@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="obsidianGlow" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#1E180B"/>
+      <stop offset="65%" stop-color="#09090B"/>
+      <stop offset="100%" stop-color="#050507"/>
+    </radialGradient>
+    <linearGradient id="goldLeaf" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE8A3"/>
+      <stop offset="40%" stop-color="#F0BE42"/>
+      <stop offset="75%" stop-color="#B8861E"/>
+      <stop offset="100%" stop-color="#FFE38E"/>
+    </linearGradient>
+    <linearGradient id="ivoryEdge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FAF5E6"/>
+      <stop offset="100%" stop-color="#D6B872"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#obsidianGlow)"/>
+  <polygon points="184,72 328,72 440,184 440,328 328,440 184,440 72,328 72,184"
+           fill="#09080A" stroke="url(#goldLeaf)" stroke-width="18" stroke-linejoin="round"/>
+  <polygon points="196,94 316,94 418,196 418,316 316,418 196,418 94,316 94,196"
+           fill="none" stroke="url(#ivoryEdge)" stroke-opacity="0.45" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Architectural FC Monogram -->
+  <path d="M156,348 L156,174 L190,144 L268,144 L244,176 L192,176 L192,238 L244,238 L244,270 L192,270 L192,348 Z"
+        fill="url(#goldLeaf)" stroke="#FAF5E6" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M236,204 L288,152 L348,152 L374,178 L374,218 L338,218 L338,188 L296,188 L266,218 L266,294 L296,324 L338,324 L338,292 L374,292 L374,334 L348,360 L288,360 L236,308 Z"
+        fill="url(#goldLeaf)" stroke="#FAF5E6" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M244,242 L292,242 L274,268 L244,268 Z"
+        fill="#FFE8A3"/>
+</svg>

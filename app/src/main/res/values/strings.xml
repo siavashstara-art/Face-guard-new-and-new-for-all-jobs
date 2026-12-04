@@ -1,4 +1,5 @@
 <resources>
-    <string name="app_name">AFRINA AI Development Cloud</string>
-    <string name="phase_zero_label">Phase 0 • Local Simulation</string>
+    <string name="app_name">FaceCard</string>
+    <string name="ecosystem_label">FB New Meta • ABLE CITY • AFRINA • FaceCard</string>
+    <string name="phase_zero_label">Offline-First Studio • Local Storage</string>
 </resources>

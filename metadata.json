@@ -1,6 +1,6 @@
 {
-  "name": "AFRINA AI Development Cloud",
-  "description": "Personal AI software factory for managing projects, AI agents, builds, deployments, and cloud engineering workflows from Android.",
+  "name": "FaceCard",
+  "description": "FaceCard salon & multi-industry appointment, Tehran directory, visitor sales, camera gallery, and AFRINA ecosystem platform (FB New Meta -> ABLE CITY -> AFRINA -> FaceCard).",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

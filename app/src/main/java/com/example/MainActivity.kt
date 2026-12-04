@@ -13,6 +13,7 @@ import com.example.afrina.AfrinaApp
 import com.example.afrina.core.designsystem.AfrinaTheme
 import com.example.afrina.core.di.AfrinaContainer
 import com.example.afrina.core.model.UserPreferences
+import com.example.afrina.facecard.ui.FaceCardViewModel
 import com.example.afrina.feature.agents.AgentsViewModel
 import com.example.afrina.feature.dashboard.DashboardViewModel
 import com.example.afrina.feature.pipelines.PipelinesViewModel
@@ -36,6 +37,7 @@ class MainActivity : ComponentActivity() {
                 language = prefs.language,
                 themePreference = prefs.theme,
             ) {
+                val faceCardVm: FaceCardViewModel = viewModel(factory = factory)
                 val dashboardVm: DashboardViewModel = viewModel(factory = factory)
                 val projectsVm: ProjectsViewModel = viewModel(factory = factory)
                 val agentsVm: AgentsViewModel = viewModel(factory = factory)
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
                 val settingsVm: SettingsViewModel = viewModel(factory = factory)
 
                 AfrinaRootShell(
+                    faceCardViewModel = faceCardVm,
                     dashboardViewModel = dashboardVm,
                     projectsViewModel = projectsVm,
                     agentsViewModel = agentsVm,
@@ -60,6 +63,11 @@ private class AfrinaViewModelFactory(
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
         when (modelClass) {
+            FaceCardViewModel::class.java -> FaceCardViewModel(
+                repository = container.faceCardRepository,
+                vaultCryptoManager = container.vaultCryptoManager,
+            ) as T
+
             DashboardViewModel::class.java -> DashboardViewModel(
                 projectRepository = container.projectRepository,
                 agentRepository = container.agentRepository,

@@ -33,6 +33,9 @@ import com.example.afrina.core.persona.PersonaIdentityEngine
 import com.example.afrina.core.persona.SharedMemoryManager
 import com.example.afrina.core.security.AndroidKeystoreVault
 import com.example.afrina.core.voice.RealTimeVoiceConversationEngine
+import com.example.afrina.facecard.core.media.LocalPrivateMediaStorage
+import com.example.afrina.facecard.core.media.MediaStoragePort
+import com.example.afrina.facecard.data.repository.FaceCardRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -93,6 +96,12 @@ class AfrinaContainer(context: Context) {
     val agentRepository: AgentRepository = SimulatedAgentRepository(database, aiRouterRepository)
     val pipelineRepository: PipelineRepository = SimulatedPipelineRepository(database, vaultCryptoManager)
     val notificationRepository: NotificationRepository = LocalNotificationRepository(database)
+
+    val mediaStoragePort: MediaStoragePort = LocalPrivateMediaStorage(context)
+    val faceCardRepository: FaceCardRepository = FaceCardRepository(
+        db = database,
+        mediaStorage = mediaStoragePort,
+    )
 
     init {
         appScope.launch {

@@ -68,9 +68,13 @@ class AfrinaDatabaseMigrationTest {
         )
         helper.writableDatabase.close()
 
-        // Open with Room v3 and migrations 1->2 and 2->3
+        // Open with Room v4 and migrations 1->2, 2->3, and 3->4
         val roomDb = Room.databaseBuilder(context, AfrinaDatabase::class.java, dbName)
-            .addMigrations(AfrinaDatabase.MIGRATION_1_2, AfrinaDatabase.MIGRATION_2_3)
+            .addMigrations(
+                AfrinaDatabase.MIGRATION_1_2,
+                AfrinaDatabase.MIGRATION_2_3,
+                AfrinaDatabase.MIGRATION_3_4,
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -169,7 +173,10 @@ class AfrinaDatabaseMigrationTest {
         helper.writableDatabase.close()
 
         val roomDb = Room.databaseBuilder(context, AfrinaDatabase::class.java, dbName)
-            .addMigrations(AfrinaDatabase.MIGRATION_2_3)
+            .addMigrations(
+                AfrinaDatabase.MIGRATION_2_3,
+                AfrinaDatabase.MIGRATION_3_4,
+            )
             .allowMainThreadQueries()
             .build()
 
