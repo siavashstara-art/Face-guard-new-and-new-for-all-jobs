@@ -29,8 +29,12 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android SDK (without obsolete tools package)
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools build-tools;36.0.0 platforms;android-36.1
+          accept-android-sdk-licenses: "true"
+          log-accepted-android-sdk-licenses: "false"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -38,14 +42,19 @@ jobs:
       - name: Ensure safe .env.example exists
         run: test -f .env.example
 
+      - name: Validate Gradle Wrapper and Java/SDK toolchain
+        run: |
+          chmod +x gradlew
+          ./gradlew --version
+
       - name: Run unit and Robolectric tests
-        run: gradle :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Run Android Lint
-        run: gradle :app:lintDebug --stacktrace
+        run: ./gradlew :app:lintDebug --stacktrace
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace
+        run: ./gradlew :app:assembleDebug --stacktrace
 
       - name: Upload Debug APK & Test Reports
         uses: actions/upload-artifact@v4
@@ -71,8 +80,12 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android SDK (without obsolete tools package)
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools build-tools;36.0.0 platforms;android-36.1
+          accept-android-sdk-licenses: "true"
+          log-accepted-android-sdk-licenses: "false"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -84,7 +97,7 @@ jobs:
           HAS_KP: ${{ secrets.KEY_PASSWORD != '' }}
         run: |
           if [ "$HAS_KS" != "true" ] || [ "$HAS_SP" != "true" ] || [ "$HAS_KP" != "true" ]; then
-            echo "ERROR: Missing FACECARD_UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD in GitHub Actions Secrets."
+            echo "ERROR: Missing FACECARD_UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD in GitHub Actions Secrets." >&2
             exit 1
           fi
 
@@ -101,11 +114,17 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          gradle :app:assembleRelease :app:bundleRelease --stacktrace
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
 
       - name: Verify Signed APK & AAB
         run: |
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
+          ANDROID_SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$ANDROID_SDK/build-tools" -name apksigner | sort -V | tail -n1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "ERROR: apksigner binary not found under $ANDROID_SDK/build-tools" >&2
+            exit 1
+          fi
           "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-release.apk
           jarsigner -verify -verbose -certs app/build/outputs/bundle/release/app-release.aab
           rm -f my-upload-key.jks
