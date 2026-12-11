@@ -1,5 +1,7 @@
 package com.example.afrina.core.voice
 
+import com.afrina.core.voice.CoreVoiceConversationEngine
+import com.afrina.core.voice.VoiceEngineCapabilitySummary
 import com.example.afrina.core.data.local.AuditLogDao
 import com.example.afrina.core.data.local.AuditLogEntity
 import com.example.afrina.core.domain.PersonaArchitectureRepository
@@ -47,7 +49,22 @@ class RealTimeVoiceConversationEngine(
     private val auditLogDao: AuditLogDao? = null,
     private val deviceProfile: DeviceAudioCapabilityProfile = DeviceAudioCapabilityProfile(),
     private val defaultProfiles: Map<AfrinaPersona, PersonaProfile> = PersonaCatalog.defaultProfiles(),
-) : VoiceConversationRepository {
+) : VoiceConversationRepository, CoreVoiceConversationEngine {
+
+    override fun runtimeCapabilitiesSummary(): VoiceEngineCapabilitySummary =
+        VoiceEngineCapabilitySummary(
+            microphoneHardwareReady = micCapturePort !is PreparedUnconfiguredMicrophoneCapturePort,
+            sttConfigured = speechToTextEngine.isConfigured,
+            ttsConfigured = speechOutputPort.isSynthesisEngineConfigured,
+            vadReady = true,
+        )
+
+    override suspend fun interruptActiveOutput(reason: String): Boolean =
+        interruptSpeakingPersona(
+            tenantScope = TenantScope.MasterOwner,
+            resumeListening = false,
+            reason = reason,
+        )
 
     private class MutableVoiceTenantState(
         val tenantScope: TenantScope,

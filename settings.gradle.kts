@@ -24,4 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "FaceCard"
 
-include(":app")
+include(":app", ":afrina-core")

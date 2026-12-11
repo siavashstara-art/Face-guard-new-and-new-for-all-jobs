@@ -1233,7 +1233,7 @@ private fun PersonaIdentityConfiguration.toJsonString(): String {
 
     val a = JSONObject()
     a.put("avatarProfileId", avatarConfig.avatarProfileId)
-    a.put("distinctFaceIdentityId", avatarConfig.distinctFaceIdentityId ?: JSONObject.NULL)
+    a.put("distinctFaceIdentityId", avatarConfig.distinctFaceIdentityId)
     a.put("clothingStyle", avatarConfig.clothingStyle)
     a.put("appearanceNotes", avatarConfig.appearanceNotes)
     a.put("visualStylePreset", avatarConfig.visualStylePreset.name)

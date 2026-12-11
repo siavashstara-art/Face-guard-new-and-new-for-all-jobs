@@ -220,6 +220,6 @@ data class AuditLogEntry(
 data class UserPreferences(
     val language: AppLanguage = AppLanguage.PERSIAN,
     val theme: ThemePreference = ThemePreference.DARK,
-    val activeControlPlaneUrl: String = "https://control.afrina.local (Phase 0 Mock)",
+    val activeControlPlaneUrl: String = "",
     val selectedAiModelId: String = "provider-agnostic/architect-v1",
 )

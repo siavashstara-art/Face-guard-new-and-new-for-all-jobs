@@ -56,11 +56,20 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
+      - name: Verify Debug APK Artifact & Signing
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          ANDROID_SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$ANDROID_SDK/build-tools" -name apksigner | sort -V | tail -n1)
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose app/build/outputs/apk/debug/app-debug.apk
+
       - name: Upload Debug APK & Test Reports
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: facecard-debug-artifacts
+          if-no-files-found: error
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/reports/tests/testDebugUnitTest/
@@ -119,6 +128,8 @@ jobs:
 
       - name: Verify Signed APK & AAB
         run: |
+          test -s app/build/outputs/apk/release/app-release.apk
+          test -s app/build/outputs/bundle/release/app-release.aab
           ANDROID_SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER=$(find "$ANDROID_SDK/build-tools" -name apksigner | sort -V | tail -n1)
           if [ -z "$APKSIGNER" ]; then
@@ -133,6 +144,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: facecard-release-artifacts
+          if-no-files-found: error
           path: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/bundle/release/app-release.aab

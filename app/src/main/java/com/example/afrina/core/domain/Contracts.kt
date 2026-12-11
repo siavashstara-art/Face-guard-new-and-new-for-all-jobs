@@ -1,5 +1,7 @@
 package com.example.afrina.core.domain
 
+import com.afrina.core.security.CoreSecretVaultPort
+
 import com.example.afrina.core.model.AfrinaPersona
 import com.example.afrina.core.model.AgentActivity
 import com.example.afrina.core.model.AgentDefinition
@@ -399,12 +401,12 @@ interface PreferencesRepository {
     suspend fun setSelectedAiModel(modelId: String)
 }
 
-interface VaultCryptoManager {
-    fun isHardwareVaultAvailable(): Boolean
-    fun hasStoredCredential(alias: String): Boolean
-    fun storeEncryptedCredential(alias: String, plaintext: String): Result<Unit>
-    fun readDecryptedCredentialMasked(alias: String): String?
-    fun deleteCredential(alias: String)
+interface VaultCryptoManager : CoreSecretVaultPort {
+    override fun isHardwareVaultAvailable(): Boolean
+    override fun hasStoredCredential(alias: String): Boolean
+    override fun storeEncryptedCredential(alias: String, plaintext: String): Result<Unit>
+    override fun readDecryptedCredentialMasked(alias: String): String?
+    override fun deleteCredential(alias: String)
 }
 
 data class AiCompletionRequest(

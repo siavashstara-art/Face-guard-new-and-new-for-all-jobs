@@ -65,6 +65,24 @@ class AndroidKeystoreVault(private val context: Context) : VaultCryptoManager {
             }
         }.getOrNull()
 
+    /**
+     * Resolves decrypted token strictly in memory for config-gated HTTPS transport authorization.
+     * Never pass this return value to logs, UI, or Room persistence.
+     */
+    internal fun readRuntimeCredentialForTransport(alias: String): String? =
+        runCatching {
+            val encryptedB64 = prefs.getString(keyFor(alias), null) ?: return null
+            val ivB64 = prefs.getString(ivFor(alias), null) ?: return null
+            val secretKey = getOrCreateSecretKey()
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            val spec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, Base64.decode(ivB64, Base64.NO_WRAP))
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, spec)
+            String(
+                cipher.doFinal(Base64.decode(encryptedB64, Base64.NO_WRAP)),
+                StandardCharsets.UTF_8,
+            ).takeIf { it.isNotBlank() }
+        }.getOrNull()
+
     override fun deleteCredential(alias: String) {
         prefs.edit().remove(keyFor(alias)).remove(ivFor(alias)).apply()
     }
