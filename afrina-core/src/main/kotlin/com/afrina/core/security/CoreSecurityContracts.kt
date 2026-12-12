@@ -84,6 +84,85 @@ sealed interface CoreSecurityDecision {
     val isAllowed: Boolean get() = this is Allowed
 }
 
+enum class CoreRolePermission {
+    WORKSPACE_QUERY,
+    MEMORY_READ,
+    MEMORY_WRITE,
+    MEMORY_EXPORT,
+    VOICE_SESSION,
+    AGENT_EXECUTE,
+    AGENT_DESTRUCTIVE_APPROVE,
+    WORKFLOW_EXECUTE,
+    WORKFLOW_SCHEDULE,
+    EXTERNAL_APP_DISPATCH,
+    SECURITY_ADMIN,
+}
+
+enum class CoreAuthTokenState {
+    VALID,
+    EXPIRED,
+    REVOKED,
+    UNCONFIGURED,
+}
+
+data class CoreTokenLifecycleRecord(
+    val alias: String,
+    val issuedAtEpochMs: Long,
+    val expiresAtEpochMs: Long? = null,
+    val revoked: Boolean = false,
+) {
+    fun stateAt(nowEpochMs: Long = System.currentTimeMillis()): CoreAuthTokenState = when {
+        revoked -> CoreAuthTokenState.REVOKED
+        expiresAtEpochMs != null && nowEpochMs >= expiresAtEpochMs -> CoreAuthTokenState.EXPIRED
+        else -> CoreAuthTokenState.VALID
+    }
+}
+
+data class CoreAppIdentityDescriptor(
+    val appId: String,
+    val packageName: String,
+    val maxEdition: CoreEditionKind,
+    val allowedTenantNamespaces: Set<String>,
+    val grantedRoles: Set<CoreRolePermission>,
+    val expectedSignatureSha256: String? = null,
+    val active: Boolean = true,
+    val expiresAtEpochMs: Long? = null,
+)
+
+sealed interface CoreAppAuthDecision {
+    data class Authenticated(
+        val appId: String,
+        val grantedRoles: Set<CoreRolePermission>,
+    ) : CoreAppAuthDecision
+
+    data class Rejected(
+        val reasonEn: String,
+        val reasonFa: String,
+    ) : CoreAppAuthDecision
+
+    val isAuthenticated: Boolean get() = this is Authenticated
+}
+
+/**
+ * Redacts credentials, Bearer headers, API keys, and sensitive tokens before writing logs or audit records.
+ */
+object CoreAuditRedactor {
+    private val bearerRegex = Regex("(?i)Bearer\\s+[A-Za-z0-9._\\-+/=]+")
+    private val knownKeyPrefixRegex = Regex("\\b(sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|gho_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{8,})")
+    private val keyValueSecretRegex = Regex("(?i)\\b(api[_-]?key|token|secret|password|authorization|signature)\\s*[:=]\\s*[^\\s,;\"']+")
+
+    fun redactSecrets(input: String): String {
+        if (input.isBlank()) return input
+        var out = bearerRegex.replace(input, "Bearer [REDACTED]")
+        out = knownKeyPrefixRegex.replace(out, "[REDACTED_KEY]")
+        out = keyValueSecretRegex.replace(out) { match ->
+            val fieldName = match.groupValues[1]
+            "$fieldName=[REDACTED]"
+        }
+        return out
+    }
+}
+
 /**
  * Stable Security & Permissions policy boundary for AFRINA AI CORE.
  */
@@ -99,6 +178,30 @@ interface CoreSecurityPolicyEngine {
         action: CoreGovernanceAction,
         targetTenantNamespace: String? = null,
     ): CoreSecurityDecision
+
+    fun registerAppIdentity(descriptor: CoreAppIdentityDescriptor) {}
+    fun revokeAppIdentity(appId: String) {}
+    fun authenticateExternalApp(
+        appId: String,
+        packageName: String,
+        signatureSha256: String? = null,
+        requestedTenantNamespace: String,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): CoreAppAuthDecision = CoreAppAuthDecision.Rejected(
+        reasonEn = "App authentication not configured.",
+        reasonFa = "احراز هویت اپلیکیشن پیکربندی نشده است.",
+    )
+
+    fun authorizeRolePermission(
+        actor: CoreActorPrincipal,
+        permission: CoreRolePermission,
+        targetTenantNamespace: String? = null,
+        appId: String? = null,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): CoreSecurityDecision = CoreSecurityDecision.Denied(
+        reasonEn = "Role permission check not implemented.",
+        reasonFa = "بررسی مجوز نقش پیاده‌سازی نشده است.",
+    )
 }
 
 class DefaultCoreSecurityPolicyEngine(
@@ -107,8 +210,134 @@ class DefaultCoreSecurityPolicyEngine(
 
     @Volatile
     private var currentDeploymentConfig: CoreDeploymentConfig = initialDeploymentConfig
+    private val appIdentities = linkedMapOf<String, CoreAppIdentityDescriptor>()
 
     override fun deploymentConfig(): CoreDeploymentConfig = currentDeploymentConfig
+
+    @Synchronized
+    override fun registerAppIdentity(descriptor: CoreAppIdentityDescriptor) {
+        appIdentities[descriptor.appId] = descriptor
+    }
+
+    @Synchronized
+    override fun revokeAppIdentity(appId: String) {
+        appIdentities[appId]?.let { existing ->
+            appIdentities[appId] = existing.copy(active = false)
+        }
+    }
+
+    @Synchronized
+    override fun authenticateExternalApp(
+        appId: String,
+        packageName: String,
+        signatureSha256: String?,
+        requestedTenantNamespace: String,
+        nowEpochMs: Long,
+    ): CoreAppAuthDecision {
+        val registered = appIdentities[appId]
+            ?: return CoreAppAuthDecision.Rejected(
+                reasonEn = "External app '$appId' is not registered in AFRINA CORE.",
+                reasonFa = "اپلیکیشن '$appId' در هسته آفرینا ثبت نشده است.",
+            )
+        if (!registered.active) {
+            return CoreAppAuthDecision.Rejected(
+                reasonEn = "External app '$appId' identity has been revoked.",
+                reasonFa = "هویت اپلیکیشن '$appId' لغو شده است.",
+            )
+        }
+        if (registered.expiresAtEpochMs != null && nowEpochMs >= registered.expiresAtEpochMs) {
+            return CoreAppAuthDecision.Rejected(
+                reasonEn = "External app '$appId' credential has expired.",
+                reasonFa = "اعتبارنامه اپلیکیشن '$appId' منقضی شده است.",
+            )
+        }
+        if (registered.packageName != packageName) {
+            return CoreAppAuthDecision.Rejected(
+                reasonEn = "Package mismatch for app '$appId'.",
+                reasonFa = "عدم تطابق پکیج برای اپلیکیشن '$appId'.",
+            )
+        }
+        if (registered.expectedSignatureSha256 != null &&
+            !registered.expectedSignatureSha256.equals(signatureSha256, ignoreCase = true)
+        ) {
+            return CoreAppAuthDecision.Rejected(
+                reasonEn = "Signing certificate verification failed for '$appId'.",
+                reasonFa = "تایید امضای دیجیتال برای اپلیکیشن '$appId' ناموفق بود.",
+            )
+        }
+        if (requestedTenantNamespace !in registered.allowedTenantNamespaces) {
+            return CoreAppAuthDecision.Rejected(
+                reasonEn = "App '$appId' is isolated from tenant namespace '$requestedTenantNamespace'.",
+                reasonFa = "اپلیکیشن '$appId' اجازه دسترسی به فضای '$requestedTenantNamespace' را ندارد.",
+            )
+        }
+        return CoreAppAuthDecision.Authenticated(
+            appId = registered.appId,
+            grantedRoles = registered.grantedRoles,
+        )
+    }
+
+    @Synchronized
+    override fun authorizeRolePermission(
+        actor: CoreActorPrincipal,
+        permission: CoreRolePermission,
+        targetTenantNamespace: String?,
+        appId: String?,
+        nowEpochMs: Long,
+    ): CoreSecurityDecision {
+        if (targetTenantNamespace != null &&
+            targetTenantNamespace != actor.tenantNamespace &&
+            !actor.isFounderOwner
+        ) {
+            return CoreSecurityDecision.Denied(
+                reasonEn = "Cross-tenant RBAC denial for namespace '$targetTenantNamespace'.",
+                reasonFa = "دسترسی بین‌مستاجری RBAC به فضای '$targetTenantNamespace' مسدود است.",
+            )
+        }
+        if (appId != null && appId != "afrina_core") {
+            val registered = appIdentities[appId]
+                ?: return CoreSecurityDecision.Denied(
+                    reasonEn = "App identity '$appId' is unregistered.",
+                    reasonFa = "هویت اپلیکیشن '$appId' ثبت نشده است.",
+                )
+            if (!registered.active || (registered.expiresAtEpochMs != null && nowEpochMs >= registered.expiresAtEpochMs)) {
+                return CoreSecurityDecision.Denied(
+                    reasonEn = "App identity '$appId' is inactive or expired.",
+                    reasonFa = "هویت اپلیکیشن '$appId' غیرفعال یا منقضی شده است.",
+                )
+            }
+            if (permission !in registered.grantedRoles) {
+                return CoreSecurityDecision.Denied(
+                    reasonEn = "App '$appId' does not hold RBAC permission ${permission.name}.",
+                    reasonFa = "اپلیکیشن '$appId' مجوز نقش ${permission.name} را ندارد.",
+                )
+            }
+        }
+        return when (permission) {
+            CoreRolePermission.SECURITY_ADMIN -> {
+                if (actor.isFounderOwner && actor.inIsolatedDevEnvironment && actor.ownerApprovedWorkflow) {
+                    CoreSecurityDecision.Allowed("Founder security admin authorized.", "مجوز ادمین امنیت بنیان‌گذار تایید شد.")
+                } else {
+                    CoreSecurityDecision.Denied("Security administration restricted to Founder isolated workflow.", "مدیریت امنیت فقط برای بنیان‌گذار در جریان تاییدشده مجاز است.")
+                }
+            }
+            CoreRolePermission.AGENT_DESTRUCTIVE_APPROVE -> {
+                if (actor.ownerApprovedWorkflow && (actor.isFounderOwner || actor.edition == CoreEditionKind.MASTER_OWNER)) {
+                    CoreSecurityDecision.Allowed("Human approval granted by Master owner.", "تایید انسانی مالک صادر شد.")
+                } else {
+                    CoreSecurityDecision.Denied("Destructive or sensitive actions require Master owner approval.", "عملیات حساس یا مخرب نیازمند تایید مالک است.")
+                }
+            }
+            CoreRolePermission.MEMORY_EXPORT -> {
+                if (actor.isFounderOwner || actor.ownerApprovedWorkflow) {
+                    CoreSecurityDecision.Allowed("Memory export authorized.", "خروجی گرفتن از حافظه مجاز است.")
+                } else {
+                    CoreSecurityDecision.Denied("Memory export requires explicit owner authorization.", "خروجی حافظه نیازمند تایید صریح مالک است.")
+                }
+            }
+            else -> CoreSecurityDecision.Allowed("RBAC permission ${permission.name} granted.", "مجوز نقش ${permission.name} تایید شد.")
+        }
+    }
 
     @Synchronized
     override fun updateDeploymentConfig(

@@ -6,8 +6,11 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="afrina_encrypted_vault_store.xml" />
+    <exclude domain="sharedpref" path="afrina_prefs.xml" />
+    <exclude domain="database" path="afrina_phase0.db" />
+    <exclude domain="database" path="afrina_phase0.db-wal" />
+    <exclude domain="database" path="afrina_phase0.db-shm" />
+    <exclude domain="file" path="datastore/" />
+    <exclude domain="file" path="voice_vault/" />
 </full-backup-content>

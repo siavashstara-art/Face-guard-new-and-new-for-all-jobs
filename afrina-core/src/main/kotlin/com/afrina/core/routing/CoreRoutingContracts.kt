@@ -1,5 +1,9 @@
 package com.afrina.core.routing
 
+import com.afrina.core.provider.ProviderErrorKind
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+
 enum class CorePersonaRole {
     ARCHITECT_STRATEGIST,
     BUILDER_ENGINEER,
@@ -86,6 +90,20 @@ data class CoreSpendingPolicy(
     val allowAutomaticBillingActivation: Boolean = false,
 )
 
+data class CoreExecutionPolicy(
+    val requestTimeoutMs: Long = 15_000L,
+    val maxRetriesPerProvider: Int = 1,
+    val retryBackoffMs: Long = 120L,
+    val retryOnErrorKinds: Set<ProviderErrorKind> = setOf(
+        ProviderErrorKind.TIMEOUT,
+        ProviderErrorKind.NETWORK_TRANSIENT,
+        ProviderErrorKind.SERVER_ERROR,
+    ),
+    val circuitBreakerFailureThreshold: Int = 3,
+    val circuitBreakerCooldownMs: Long = 30_000L,
+    val allowSimulatedFallback: Boolean = true,
+)
+
 data class CoreTaskRoutingRequest(
     val persona: CorePersonaRole,
     val taskTitle: String,
@@ -98,6 +116,9 @@ data class CoreTaskRoutingRequest(
     val explicitSensitiveDataAuthorized: Boolean = false,
     val explicitPaidApprovalId: String? = null,
     val allowLocalOpenWeight: Boolean = true,
+    val preferredProviderIds: List<String> = emptyList(),
+    val preferredModelId: String? = null,
+    val executionPolicy: CoreExecutionPolicy = CoreExecutionPolicy(),
 )
 
 data class CorePaidInferenceProposal(
@@ -153,7 +174,14 @@ sealed interface CoreAiRouteOutcome {
         val messageEn: String,
         val messageFa: String,
         val attemptedProviders: List<String>,
+        val errorKind: ProviderErrorKind = ProviderErrorKind.RATE_LIMITED_QUOTA,
     ) : CoreAiRouteOutcome
+}
+
+sealed interface CoreRouterStreamEvent {
+    data class ProviderSelected(val providerId: String, val modelId: String, val isFallback: Boolean) : CoreRouterStreamEvent
+    data class TextDelta(val providerId: String, val modelId: String, val deltaEn: String, val deltaFa: String = "", val chunkIndex: Int) : CoreRouterStreamEvent
+    data class Completed(val outcome: CoreAiRouteOutcome) : CoreRouterStreamEvent
 }
 
 /**
@@ -163,4 +191,13 @@ interface CoreAiModelRouter {
     fun spendingPolicy(): CoreSpendingPolicy
     fun providerStatuses(): List<CoreProviderQuotaStatus>
     suspend fun routeAndExecute(request: CoreTaskRoutingRequest): CoreAiRouteOutcome
+
+    fun streamAndExecute(request: CoreTaskRoutingRequest): Flow<CoreRouterStreamEvent> = flow {
+        val outcome = routeAndExecute(request)
+        if (outcome is CoreAiRouteOutcome.Success) {
+            emit(CoreRouterStreamEvent.ProviderSelected(outcome.providerId, outcome.modelId, outcome.fallbackTriggered))
+            emit(CoreRouterStreamEvent.TextDelta(outcome.providerId, outcome.modelId, outcome.outputEn, outcome.outputFa, 0))
+        }
+        emit(CoreRouterStreamEvent.Completed(outcome))
+    }
 }

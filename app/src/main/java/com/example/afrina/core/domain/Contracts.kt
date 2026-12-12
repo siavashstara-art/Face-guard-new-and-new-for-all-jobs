@@ -277,6 +277,10 @@ interface PersonaIdentityCustomizationRepository {
     suspend fun revokeMediaAuthorization(tenantScope: TenantScope, assetId: String): Result<Boolean>
     suspend fun deleteMediaAsset(tenantScope: TenantScope, assetId: String): Result<Boolean>
     suspend fun deleteTenantMemory(tenantScope: TenantScope, memoryId: String): Result<Boolean>
+    suspend fun getPersonaConfiguration(
+        tenantScope: TenantScope,
+        persona: AfrinaPersona,
+    ): com.example.afrina.core.persona.PersonaIdentityConfiguration? = null
 }
 
 interface VoiceConversationRepository {
@@ -376,6 +380,13 @@ interface VoiceConversationRepository {
         tenantScope: TenantScope,
         spec: AudioCollaborationSessionSpec,
     ): Result<AudioCollaborationReadinessResult>
+
+    suspend fun stopVoiceListening(tenantScope: TenantScope) {}
+
+    suspend fun cancelVoiceSession(
+        tenantScope: TenantScope,
+        reason: String = "Session cancelled",
+    ): Boolean = false
 }
 
 interface PipelineRepository {

@@ -44,6 +44,9 @@ import com.example.afrina.facecard.data.local.VisitorVisitEntity
         DigitalTwinProfileEntity::class,
         CustomerOnboardingEntity::class,
         SharedMemoryEntity::class,
+        MemorySummaryEntity::class,
+        WorkflowRunEntity::class,
+        WorkflowScheduleEntity::class,
         BusinessEntity::class,
         BusinessPhotoEntity::class,
         VisitorVisitEntity::class,
@@ -55,7 +58,7 @@ import com.example.afrina.facecard.data.local.VisitorVisitEntity
         CrmInteractionEntity::class,
         OwnershipRequestEntity::class,
     ],
-    version = 4,
+    version = 6,
     exportSchema = true,
 )
 abstract class AfrinaDatabase : RoomDatabase() {
@@ -72,6 +75,8 @@ abstract class AfrinaDatabase : RoomDatabase() {
     abstract fun digitalTwinDao(): DigitalTwinProfileDao
     abstract fun customerOnboardingDao(): CustomerOnboardingDao
     abstract fun sharedMemoryDao(): SharedMemoryDao
+    abstract fun memorySummaryDao(): MemorySummaryDao
+    abstract fun workflowDao(): WorkflowDao
     abstract fun businessDao(): BusinessDao
     abstract fun businessPhotoDao(): BusinessPhotoDao
     abstract fun visitorVisitDao(): VisitorVisitDao
@@ -492,13 +497,99 @@ abstract class AfrinaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `memoryScope` TEXT NOT NULL DEFAULT 'USER_LONG_TERM'")
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `appId` TEXT NOT NULL DEFAULT 'afrina_core'")
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `userId` TEXT NOT NULL DEFAULT 'founder'")
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `sessionId` TEXT")
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `summaryTitle` TEXT")
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `tokenCountEstimate` INTEGER NOT NULL DEFAULT 16")
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `importanceScore` REAL NOT NULL DEFAULT 0.6")
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `embeddingVectorCsv` TEXT")
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `embeddingModelId` TEXT")
+                db.execSQL("ALTER TABLE `shared_memories` ADD COLUMN `expiresAtEpochMs` INTEGER")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_shared_memories_tenantKey_appId_userId` ON `shared_memories` (`tenantKey`, `appId`, `userId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_shared_memories_sessionId` ON `shared_memories` (`sessionId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `memory_summaries` (
+                        `summaryId` TEXT NOT NULL,
+                        `tenantKey` TEXT NOT NULL,
+                        `appId` TEXT NOT NULL,
+                        `userId` TEXT NOT NULL,
+                        `projectId` TEXT,
+                        `sessionId` TEXT,
+                        `layer` TEXT NOT NULL,
+                        `summaryText` TEXT NOT NULL,
+                        `coveredMemoryCount` INTEGER NOT NULL,
+                        `sourceMemoryIdsCsv` TEXT NOT NULL,
+                        `estimatedTokens` INTEGER NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`summaryId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_summaries_tenantKey_appId_userId` ON `memory_summaries` (`tenantKey`, `appId`, `userId`)")
+            }
+        }
+
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `workflow_runs` (
+                        `runId` TEXT NOT NULL,
+                        `workflowId` TEXT NOT NULL,
+                        `projectId` TEXT NOT NULL,
+                        `appId` TEXT NOT NULL,
+                        `startedByActorId` TEXT NOT NULL,
+                        `templateId` TEXT,
+                        `mode` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `rollbackTriggered` INTEGER NOT NULL,
+                        `isSimulated` INTEGER NOT NULL,
+                        `definitionJson` TEXT,
+                        `stepRecordsJson` TEXT NOT NULL,
+                        `approvedStepIdsCsv` TEXT NOT NULL,
+                        `contextVariablesJson` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`runId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workflow_runs_appId_status` ON `workflow_runs` (`appId`, `status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workflow_runs_workflowId` ON `workflow_runs` (`workflowId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `workflow_schedules` (
+                        `scheduleId` TEXT NOT NULL,
+                        `workflowId` TEXT NOT NULL,
+                        `appId` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `nextRunAtEpochMs` INTEGER NOT NULL,
+                        `intervalMs` INTEGER,
+                        `lastRunId` TEXT,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`scheduleId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workflow_schedules_appId_status` ON `workflow_schedules` (`appId`, `status`)")
+            }
+        }
+
         fun build(context: Context, databaseName: String = "afrina_phase0.db"): AfrinaDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 AfrinaDatabase::class.java,
                 databaseName,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }

@@ -341,7 +341,13 @@ class FaceCardPlatformTest {
         rawHelper.close()
 
         val migratedDb = Room.databaseBuilder(context, AfrinaDatabase::class.java, dbName)
-            .addMigrations(AfrinaDatabase.MIGRATION_1_2, AfrinaDatabase.MIGRATION_2_3, AfrinaDatabase.MIGRATION_3_4)
+            .addMigrations(
+                AfrinaDatabase.MIGRATION_1_2,
+                AfrinaDatabase.MIGRATION_2_3,
+                AfrinaDatabase.MIGRATION_3_4,
+                AfrinaDatabase.MIGRATION_4_5,
+                AfrinaDatabase.MIGRATION_5_6,
+            )
             .allowMainThreadQueries()
             .build()
         try {

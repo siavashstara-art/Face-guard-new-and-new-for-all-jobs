@@ -198,12 +198,60 @@ interface CustomerOnboardingDao {
 
 @Dao
 interface SharedMemoryDao {
+    @Query("SELECT * FROM shared_memories ORDER BY updatedAtEpochMs DESC")
+    suspend fun getAll(): List<SharedMemoryEntity>
+
     @Query("SELECT * FROM shared_memories WHERE tenantKey = :tenantKey ORDER BY updatedAtEpochMs DESC")
     suspend fun getForTenant(tenantKey: String): List<SharedMemoryEntity>
+
+    @Query("SELECT * FROM shared_memories WHERE tenantKey = :tenantKey AND appId = :appId AND userId = :userId ORDER BY updatedAtEpochMs DESC")
+    suspend fun getScoped(tenantKey: String, appId: String, userId: String): List<SharedMemoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(memory: SharedMemoryEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(memories: List<SharedMemoryEntity>)
+
     @Query("DELETE FROM shared_memories WHERE id = :id")
     suspend fun deleteById(id: String): Int
+
+    @Query("DELETE FROM shared_memories WHERE id = :id AND tenantKey = :tenantKey AND appId = :appId AND userId = :userId")
+    suspend fun deleteScoped(id: String, tenantKey: String, appId: String, userId: String): Int
+
+    @Query("DELETE FROM shared_memories WHERE expiresAtEpochMs IS NOT NULL AND expiresAtEpochMs <= :nowEpochMs")
+    suspend fun deleteExpired(nowEpochMs: Long): Int
+}
+
+@Dao
+interface MemorySummaryDao {
+    @Query("SELECT * FROM memory_summaries WHERE tenantKey = :tenantKey AND appId = :appId AND userId = :userId ORDER BY createdAtEpochMs DESC")
+    suspend fun getScoped(tenantKey: String, appId: String, userId: String): List<MemorySummaryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(summary: MemorySummaryEntity)
+
+    @Query("DELETE FROM memory_summaries WHERE summaryId = :summaryId")
+    suspend fun deleteById(summaryId: String): Int
+}
+
+@Dao
+interface WorkflowDao {
+    @Query("SELECT * FROM workflow_runs ORDER BY updatedAtEpochMs DESC")
+    suspend fun getAllRuns(): List<WorkflowRunEntity>
+
+    @Query("SELECT * FROM workflow_runs WHERE runId = :runId LIMIT 1")
+    suspend fun getRunById(runId: String): WorkflowRunEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRun(entity: WorkflowRunEntity)
+
+    @Query("UPDATE workflow_runs SET status = :interruptedStatus WHERE status = :runningStatus")
+    suspend fun markRunningAsInterrupted(runningStatus: String, interruptedStatus: String): Int
+
+    @Query("SELECT * FROM workflow_schedules ORDER BY updatedAtEpochMs DESC")
+    suspend fun getAllSchedules(): List<WorkflowScheduleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSchedule(entity: WorkflowScheduleEntity)
 }

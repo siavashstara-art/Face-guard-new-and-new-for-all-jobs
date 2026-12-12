@@ -1,9 +1,12 @@
 package com.example.afrina.core.persona
 
+import com.afrina.core.persona.CorePersonaApplicationPolicy
+import com.afrina.core.routing.CorePersonaRole
 import com.example.afrina.core.data.local.AuditLogDao
 import com.example.afrina.core.data.local.AuditLogEntity
 import com.example.afrina.core.domain.AiRouterRepository
 import com.example.afrina.core.domain.PersonaArchitectureRepository
+import com.example.afrina.core.domain.PersonaIdentityCustomizationRepository
 import com.example.afrina.core.model.AfrinaPersona
 import com.example.afrina.core.model.AiModality
 import com.example.afrina.core.model.AiRouteOutcome
@@ -16,13 +19,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Shared Phase 2 foundation orchestrating the four AFRINA personas
- * (Architect, Builder, Companion, Guardian) over one central AI router,
- * isolated per-persona contexts, 3-layer shared memory, owner-controlled
- * conceptual affective regulation, Guardian Digital Twin safeguards,
- * and Master vs Customer edition permission rules.
+ * Unified Persona & Orchestration Engine across all 4 AFRINA personas
+ * (Architect, Builder, Companion, Guardian):
+ * - Connects PersonaCatalog, PersonaIdentityEngine, SharedMemoryManager,
+ *   AffectiveRegulationEngine, GuardianDigitalTwinGuard, and CentralAiProviderRouter.
+ * - Enforces per-app persona availability, persona switching, persona-specific memory
+ *   continuity without identity mixing, and non-diagnostic affective guidance.
  */
 class CentralPersonaOrchestrator(
     private val edition: AfrinaEdition = AfrinaEdition.MASTER_OWNER,
@@ -32,6 +37,8 @@ class CentralPersonaOrchestrator(
     private val memoryManager: SharedMemoryManager = SharedMemoryManager(),
     private val affectiveEngine: AffectiveRegulationEngine = AffectiveRegulationEngine(),
     private val guardianTwinGuard: GuardianDigitalTwinGuard = GuardianDigitalTwinGuard(),
+    private val personaIdentityRepository: PersonaIdentityCustomizationRepository? = null,
+    private val defaultAppId: String = "afrina_core",
 ) : PersonaArchitectureRepository {
 
     private val contextMutex = Mutex()
@@ -41,6 +48,8 @@ class CentralPersonaOrchestrator(
         }
     )
     private val delegationsFlow = MutableStateFlow<List<PersonaDelegationResult>>(emptyList())
+    private val appPolicies = ConcurrentHashMap<String, CorePersonaApplicationPolicy>()
+    private val selectedPersonaByTenantApp = ConcurrentHashMap<String, AfrinaPersona>()
 
     private val contextAndMemoryFlow = combine(
         contextsFlow,
@@ -72,6 +81,68 @@ class CentralPersonaOrchestrator(
             )
         }
 
+    fun configureApplicationPolicy(policy: CorePersonaApplicationPolicy) {
+        appPolicies[policy.appId] = policy
+        val currentDefaultKey = selectedPersonaByTenantApp.keys.filter { it.endsWith("@${policy.appId}") }
+        for (key in currentDefaultKey) {
+            val active = selectedPersonaByTenantApp[key]
+            if (active != null && !isPersonaAvailableForApp(policy.appId, active)) {
+                val fallback = policy.allowedPersonas.firstOrNull()?.let { AfrinaPersona.valueOf(it.name) }
+                if (fallback != null) {
+                    selectedPersonaByTenantApp[key] = fallback
+                }
+            }
+        }
+    }
+
+    fun getApplicationPolicy(appId: String): CorePersonaApplicationPolicy =
+        appPolicies[appId] ?: CorePersonaApplicationPolicy(appId = appId)
+
+    fun isPersonaAvailableForApp(appId: String, persona: AfrinaPersona): Boolean {
+        val policy = appPolicies[appId] ?: return true
+        return CorePersonaRole.valueOf(persona.name) in policy.allowedPersonas
+    }
+
+    fun activePersona(
+        tenantNamespace: String = TenantScope.MasterOwner.key,
+        appId: String = defaultAppId,
+    ): AfrinaPersona {
+        val selected = selectedPersonaByTenantApp["$tenantNamespace@$appId"]
+        if (selected != null && isPersonaAvailableForApp(appId, selected)) {
+            return selected
+        }
+        val firstAllowed = getApplicationPolicy(appId).allowedPersonas.firstOrNull()
+        return firstAllowed?.let { AfrinaPersona.valueOf(it.name) } ?: AfrinaPersona.COMPANION_EMPATHY
+    }
+
+    suspend fun selectPersona(
+        tenantNamespace: String = TenantScope.MasterOwner.key,
+        appId: String = defaultAppId,
+        persona: AfrinaPersona,
+    ): Result<AfrinaPersona> {
+        if (!isPersonaAvailableForApp(appId, persona)) {
+            return Result.failure(
+                SecurityException("Persona '${persona.name}' is not allowed for application '$appId'.")
+            )
+        }
+        if (persona == AfrinaPersona.GUARDIAN_SENTINEL && edition == AfrinaEdition.CUSTOMER_STANDARD) {
+            val policy = getApplicationPolicy(appId)
+            if (CorePersonaRole.GUARDIAN_SENTINEL !in policy.allowedPersonas) {
+                return Result.failure(
+                    SecurityException("Guardian persona unavailable for '$appId'.")
+                )
+            }
+        }
+        selectedPersonaByTenantApp["$tenantNamespace@$appId"] = persona
+        recordAuditMetadata(
+            actor = tenantNamespace,
+            action = "PERSONA_SELECTED",
+            target = "$appId/${persona.name}",
+            outcome = "SELECTED",
+        )
+        return Result.success(persona)
+    }
+
     override suspend fun interactWithPersona(
         persona: AfrinaPersona,
         taskTitle: String,
@@ -84,16 +155,73 @@ class CentralPersonaOrchestrator(
         explicitSensitiveDataAuthorized: Boolean,
         allowLocalOpenWeight: Boolean,
         useGuardianDigitalTwinIdentity: Boolean,
+    ): AiRouteOutcome = interactWithPersonaScoped(
+        persona = persona,
+        taskTitle = taskTitle,
+        prompt = prompt,
+        projectId = projectId,
+        complexity = complexity,
+        requiresCoding = requiresCoding,
+        requiredModalities = requiredModalities,
+        dataClassification = dataClassification,
+        explicitSensitiveDataAuthorized = explicitSensitiveDataAuthorized,
+        allowLocalOpenWeight = allowLocalOpenWeight,
+        useGuardianDigitalTwinIdentity = useGuardianDigitalTwinIdentity,
+        tenantScope = TenantScope.MasterOwner,
+        appId = defaultAppId,
+        sessionId = null,
+        preferredProviderIds = emptyList(),
+    )
+
+    suspend fun interactWithPersonaScoped(
+        persona: AfrinaPersona,
+        taskTitle: String,
+        prompt: String,
+        projectId: String? = null,
+        complexity: TaskComplexity? = null,
+        requiresCoding: Boolean? = null,
+        requiredModalities: Set<AiModality> = setOf(AiModality.TEXT),
+        dataClassification: DataClassification? = null,
+        explicitSensitiveDataAuthorized: Boolean = false,
+        allowLocalOpenWeight: Boolean = true,
+        useGuardianDigitalTwinIdentity: Boolean = false,
+        tenantScope: TenantScope = TenantScope.MasterOwner,
+        appId: String = defaultAppId,
+        sessionId: String? = null,
+        preferredProviderIds: List<String> = emptyList(),
     ): AiRouteOutcome {
+        if (!isPersonaAvailableForApp(appId, persona)) {
+            recordAuditMetadata(
+                actor = tenantScope.key,
+                action = "PERSONA_APP_POLICY_DENIED",
+                target = "$appId/${persona.name}",
+                outcome = "DENIED_APP_POLICY",
+            )
+            return AiRouteOutcome.PausedQuotaOrProviderUnavailable(
+                messageEn = "Persona '${persona.name}' is disabled for application '$appId'.",
+                messageFa = "شخصیت «${persona.name}» برای اپلیکیشن «$appId» غیرفعال است.",
+                attemptedProviders = emptyList(),
+            )
+        }
+
         val profile = profiles.getValue(persona)
+        val appPolicy = getApplicationPolicy(appId)
         val effectiveClassification = if (useGuardianDigitalTwinIdentity || persona == AfrinaPersona.GUARDIAN_SENTINEL) {
             DataClassification.DIGITAL_TWIN_SENSITIVE
         } else {
             dataClassification ?: profile.defaultDataClassification
         }
 
-        // Fail closed if Guardian Digital Twin identity representation is requested without owner authorization.
+        // Fail closed if Guardian Digital Twin identity is disallowed by app policy or un-authorized by owner.
         if (useGuardianDigitalTwinIdentity) {
+            if (!appPolicy.allowDigitalTwin && tenantScope != TenantScope.MasterOwner) {
+                return AiRouteOutcome.PrivacyAuthorizationRequired(
+                    dataClassification = DataClassification.DIGITAL_TWIN_SENSITIVE,
+                    blockedProviders = listOf("guardian-digital-twin"),
+                    messageEn = "Digital Twin representation is disabled for application '$appId'.",
+                    messageFa = "بازنمایی دوقلوی دیجیتال برای اپلیکیشن «$appId» غیرفعال است.",
+                )
+            }
             val twinState = guardianTwinGuard.currentState()
             if (!twinState.isOwnerAuthorized || !twinState.identityAuthorized) {
                 affectiveEngine.applyEvent(
@@ -115,11 +243,39 @@ class CentralPersonaOrchestrator(
             }
         }
 
+        val customConfig = runCatching {
+            personaIdentityRepository?.getPersonaConfiguration(tenantScope, persona)
+        }.getOrNull()
+
+        val toneGuidance = affectiveEngine.analyzeTextAndBuildGuidance(
+            text = prompt,
+            appId = appId,
+            persona = CorePersonaRole.valueOf(persona.name),
+            tenantNamespace = tenantScope.key,
+            userPreferences = customConfig?.interactionPreferences,
+        )
+
+        val scopedPrompt = buildScopedPrompt(
+            profile = profile,
+            customConfig = customConfig,
+            toneSummary = toneGuidance.promptInstructionSummary,
+            personaMemories = memoryManager.queryMemories(
+                projectId = projectId,
+                includeSensitiveOwnerData = explicitSensitiveDataAuthorized,
+                tenantKey = tenantScope.key,
+                appId = appId,
+                sessionId = sessionId,
+            ).filter { it.provenance.sourcePersona == persona }.take(4),
+            recentTurns = contextsFlow.value[persona]?.turns?.take(2).orEmpty(),
+            userPrompt = prompt,
+            useGuardianDigitalTwinIdentity = useGuardianDigitalTwinIdentity,
+        )
+
         val outcome = aiRouterRepository.executePersonaTask(
             TaskRoutingRequest(
                 persona = persona,
                 taskTitle = taskTitle,
-                prompt = buildScopedPrompt(profile, prompt, useGuardianDigitalTwinIdentity),
+                prompt = scopedPrompt,
                 complexity = complexity ?: profile.defaultComplexity,
                 requiresCoding = requiresCoding ?: profile.defaultRequiresCoding,
                 requiresMultilingualFaEn = true,
@@ -128,6 +284,7 @@ class CentralPersonaOrchestrator(
                 explicitSensitiveDataAuthorized = explicitSensitiveDataAuthorized,
                 explicitPaidApprovalId = null,
                 allowLocalOpenWeight = allowLocalOpenWeight,
+                preferredProviderIds = preferredProviderIds,
             )
         )
 
@@ -139,6 +296,9 @@ class CentralPersonaOrchestrator(
             projectId = projectId,
             delegatedFrom = null,
             outcome = outcome,
+            tenantKey = tenantScope.key,
+            appId = appId,
+            sessionId = sessionId,
         )
         return outcome
     }
@@ -172,7 +332,7 @@ class CentralPersonaOrchestrator(
             TaskRoutingRequest(
                 persona = request.toPersona,
                 taskTitle = request.taskTitle,
-                prompt = "[Delegated from ${request.fromPersona.name}] ${targetProfile.systemInstructions}\n${request.taskPrompt}",
+                prompt = "[Delegated from ${request.fromPersona.name}] [${targetProfile.canonicalName}] ${targetProfile.systemInstructions}\n${request.taskPrompt}",
                 complexity = request.complexity,
                 requiresCoding = request.requiresCoding,
                 requiresMultilingualFaEn = true,
@@ -192,6 +352,9 @@ class CentralPersonaOrchestrator(
             projectId = request.targetProjectId,
             delegatedFrom = request.fromPersona,
             outcome = outcome,
+            tenantKey = TenantScope.MasterOwner.key,
+            appId = defaultAppId,
+            sessionId = null,
         )
 
         recordAuditMetadata(
@@ -437,16 +600,34 @@ class CentralPersonaOrchestrator(
 
     private fun buildScopedPrompt(
         profile: PersonaProfile,
+        customConfig: PersonaIdentityConfiguration?,
+        toneSummary: String,
+        personaMemories: List<SharedMemoryEntry>,
+        recentTurns: List<PersonaInteractionTurn>,
         userPrompt: String,
         useGuardianDigitalTwinIdentity: Boolean,
     ): String {
+        val activeName = customConfig?.customName ?: profile.canonicalName
+        val identityAnchor = customConfig?.behavioralInstructions?.takeIf { it.isNotBlank() } ?: profile.systemInstructions
         val twinPrefix = if (useGuardianDigitalTwinIdentity) {
             val twin = guardianTwinGuard.currentState()
             "Authorized Male Digital Twin Style: ${twin.approvedCommunicationStyle ?: "Owner-Approved Neutral"}. "
         } else {
             ""
         }
-        return "[${profile.canonicalName}] $twinPrefix${profile.systemInstructions}\n$userPrompt"
+        val memoryBlock = if (personaMemories.isNotEmpty()) {
+            "\n[Persona Scoped Memory (${profile.persona.name})]: " +
+                personaMemories.joinToString(" | ") { it.contentSummary.take(100) }
+        } else {
+            ""
+        }
+        val continuityBlock = if (recentTurns.isNotEmpty()) {
+            "\n[Recent Continuity]: " +
+                recentTurns.reversed().joinToString(" -> ") { "${it.taskTitle.take(40)}: ${it.intentSummary.take(60)}" }
+        } else {
+            ""
+        }
+        return "[$activeName | RoleAnchor=${profile.persona.name}] $twinPrefix$identityAnchor\n[Affective Guidance] $toneSummary$memoryBlock$continuityBlock\n$userPrompt"
     }
 
     private suspend fun recordInteractionArtifacts(
@@ -457,6 +638,9 @@ class CentralPersonaOrchestrator(
         projectId: String?,
         delegatedFrom: AfrinaPersona?,
         outcome: AiRouteOutcome,
+        tenantKey: String,
+        appId: String,
+        sessionId: String?,
     ): String? {
         val now = System.currentTimeMillis()
         val safeSummary = if (dataClassification.isSensitiveOwnerData) {
@@ -501,6 +685,9 @@ class CentralPersonaOrchestrator(
                 dataClassification = dataClassification,
                 initialConfidence = 0.60,
                 projectId = projectId,
+                tenantKey = tenantKey,
+                appId = appId,
+                sessionId = sessionId,
             )
 
             val signal = when {

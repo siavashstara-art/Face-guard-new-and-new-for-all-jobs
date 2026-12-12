@@ -14,6 +14,8 @@ import com.afrina.core.routing.CoreAiModelDescriptor
 import com.afrina.core.routing.CoreProviderRetentionPolicy
 import com.afrina.core.routing.CoreProviderTier
 import com.afrina.core.routing.CoreTaskComplexity
+import com.afrina.core.runtime.AfrinaCoreRuntime
+import com.afrina.core.sdk.AfrinaSdkFactory
 import com.afrina.core.security.CoreActorPrincipal
 import com.afrina.core.security.CoreDeploymentConfig
 import com.afrina.core.security.CoreEditionKind
@@ -22,6 +24,12 @@ import com.afrina.core.security.CoreSecurityPolicyEngine
 import com.afrina.core.security.DefaultCoreSecurityPolicyEngine
 import com.afrina.core.workflow.CoreWorkflowOrchestrator
 import com.afrina.core.workflow.DefaultCoreWorkflowOrchestrator
+import com.afrina.core.workflow.InProcessWorkflowScheduler
+import com.afrina.core.multimodal.DefaultCoreMultimodalEngine
+import com.afrina.core.multimodal.image.DefaultImageGenerationJobManager
+import com.afrina.core.multimodal.screenplay.DefaultCreativePreProductionEngine
+import com.afrina.core.multimodal.video.DefaultVideoGenerationOrchestrator
+import com.afrina.core.multimodal.composition.DefaultMediaCompositionEngine
 import com.example.afrina.core.ai.CentralAiProviderRouter
 import com.example.afrina.core.ai.FreeTierFallbackProxyAdapter
 import com.example.afrina.core.ai.FreeTierPrimaryProxyAdapter
@@ -38,6 +46,7 @@ import com.example.afrina.core.bridge.CorePersonaOrchestratorBridge
 import com.example.afrina.core.bridge.CoreToAppProviderAdapterBridge
 import com.example.afrina.core.bridge.FaceCardCoreBridge
 import com.example.afrina.core.bridge.RemoteControlPlaneStepRunner
+import com.example.afrina.core.bridge.RoomWorkflowRunStore
 import com.example.afrina.core.data.local.AfrinaDatabase
 import com.example.afrina.core.data.local.DataStorePreferencesRepository
 import com.example.afrina.core.data.repository.AiRouterRepositoryImpl
@@ -69,9 +78,12 @@ import com.example.afrina.core.persona.PersonaIdentityEngine
 import com.example.afrina.core.persona.SharedMemoryManager
 import com.example.afrina.core.security.AndroidKeystoreVault
 import com.example.afrina.core.voice.AndroidAudioRecordCapturePort
+import com.example.afrina.core.voice.AndroidSpeechRecognizerSttPort
 import com.example.afrina.core.voice.AndroidTextToSpeechOutputPort
 import com.example.afrina.core.voice.AppAndroidMicrophoneCapturePort
+import com.example.afrina.core.voice.CompositeSpeechToTextPort
 import com.example.afrina.core.voice.RealTimeVoiceConversationEngine
+import com.example.afrina.core.voice.RemoteHttpSpeechToTextPort
 import com.example.afrina.facecard.core.media.LocalPrivateMediaStorage
 import com.example.afrina.facecard.core.media.MediaStoragePort
 import com.example.afrina.facecard.data.repository.FaceCardRepository
@@ -83,7 +95,7 @@ import kotlinx.coroutines.launch
 /**
  * Unified Constructor-Injection container wiring `:app` features directly into
  * the independent `:afrina-core` kernel while preserving all existing Room,
- * Persona, Voice, and FaceCard capabilities.
+ * Persona, Voice, Workflow, Security, SDK, and FaceCard capabilities.
  */
 class AfrinaContainer(context: Context) {
 
@@ -193,9 +205,19 @@ class AfrinaContainer(context: Context) {
         dispatcher = personaDispatcher,
     )
 
-    private val masterMemoryManager = SharedMemoryManager()
+    private val masterMemoryManager = SharedMemoryManager(
+        sharedMemoryDao = database.sharedMemoryDao(),
+        memorySummaryDao = database.memorySummaryDao(),
+        persistenceScope = appScope,
+    )
     private val affectiveEngine = AffectiveRegulationEngine()
     private val guardianTwinGuard = GuardianDigitalTwinGuard()
+
+    val personaIdentityRepository: PersonaIdentityCustomizationRepository = PersonaIdentityEngine(
+        masterMemoryManager = masterMemoryManager,
+        auditLogDao = database.auditLogDao(),
+        database = database,
+    )
 
     val personaArchitectureRepository: PersonaArchitectureRepository = CentralPersonaOrchestrator(
         edition = AfrinaEdition.MASTER_OWNER,
@@ -204,22 +226,32 @@ class AfrinaContainer(context: Context) {
         memoryManager = masterMemoryManager,
         affectiveEngine = affectiveEngine,
         guardianTwinGuard = guardianTwinGuard,
-    )
-    val personaIdentityRepository: PersonaIdentityCustomizationRepository = PersonaIdentityEngine(
-        masterMemoryManager = masterMemoryManager,
-        auditLogDao = database.auditLogDao(),
-        database = database,
+        personaIdentityRepository = personaIdentityRepository,
     )
 
     private val hardwareMicPort = AndroidAudioRecordCapturePort(context)
+    private val remoteSttPort = RemoteHttpSpeechToTextPort(
+        endpointUrlProvider = {
+            configuredControlPlaneUrl?.takeIf { it.startsWith("https://") }
+                ?.let { "${it.trimEnd('/')}/v1/voice/transcribe" }
+        },
+        secretProvider = runtimeSecretProvider,
+        httpClient = secureHttpClient,
+    )
+    private val androidSttPort = AndroidSpeechRecognizerSttPort(context)
+    private val compositeSttPort = CompositeSpeechToTextPort(
+        listOf(remoteSttPort, androidSttPort)
+    )
     private val platformTtsPort = AndroidTextToSpeechOutputPort(context)
 
     private val voiceEngine = RealTimeVoiceConversationEngine(
         personaArchitectureRepository = personaArchitectureRepository,
         identityRepository = personaIdentityRepository,
         micCapturePort = AppAndroidMicrophoneCapturePort(hardwareMicPort),
+        speechToTextEngine = compositeSttPort,
         speechOutputPort = platformTtsPort,
         auditLogDao = database.auditLogDao(),
+        engineScope = appScope,
     )
     val voiceConversationRepository: VoiceConversationRepository = voiceEngine
 
@@ -234,10 +266,26 @@ class AfrinaContainer(context: Context) {
         httpClient = secureHttpClient,
     )
 
+    private val coreMemoryStoreBridge = CoreMemoryStoreBridge(masterMemoryManager)
+    val coreExternalAppGateway: CoreExternalAppGateway = DefaultCoreExternalAppGateway(
+        aiModelRouter = coreAiRouterBridge,
+        memoryStore = coreMemoryStoreBridge,
+        agentExecutor = coreAgentExecutor,
+        securityPolicyEngine = coreSecurityPolicyEngine,
+    )
+
+    private val roomWorkflowRunStore = RoomWorkflowRunStore(database.workflowDao())
+    private val workflowScheduler = InProcessWorkflowScheduler(appScope, roomWorkflowRunStore)
+
     val coreWorkflowOrchestrator: CoreWorkflowOrchestrator = DefaultCoreWorkflowOrchestrator(
         agentExecutor = coreAgentExecutor,
         securityPolicyEngine = coreSecurityPolicyEngine,
         remoteStepRunner = remoteControlPlaneRunner,
+        aiRouter = coreAiRouterBridge,
+        memoryStore = coreMemoryStoreBridge,
+        externalAppGateway = coreExternalAppGateway,
+        runStore = roomWorkflowRunStore,
+        scheduler = workflowScheduler,
     )
 
     private val founderPrincipal = CoreActorPrincipal(
@@ -269,14 +317,22 @@ class AfrinaContainer(context: Context) {
 
     val notificationRepository: NotificationRepository = LocalNotificationRepository(database)
 
-    private val coreMemoryStoreBridge = CoreMemoryStoreBridge(masterMemoryManager)
-    val coreExternalAppGateway: CoreExternalAppGateway = DefaultCoreExternalAppGateway(
-        aiModelRouter = coreAiRouterBridge,
-        memoryStore = coreMemoryStoreBridge,
-        agentExecutor = coreAgentExecutor,
+    val multimodalEngine = DefaultCoreMultimodalEngine(
+        aiRouter = coreAiRouterBridge,
         securityPolicyEngine = coreSecurityPolicyEngine,
+        secretProvider = runtimeSecretProvider,
     )
-    val faceCardCoreBridge = FaceCardCoreBridge(coreExternalAppGateway)
+
+    private val imageJobManager = DefaultImageGenerationJobManager(multimodalEngine)
+
+    val creativePreProductionEngine = DefaultCreativePreProductionEngine(
+        aiRouter = coreAiRouterBridge,
+        multimodalOrchestrator = multimodalEngine,
+        imageJobManager = imageJobManager,
+    )
+
+    val videoGenerationOrchestrator = DefaultVideoGenerationOrchestrator()
+    val mediaCompositionEngine = DefaultMediaCompositionEngine()
 
     val coreKernel = AfrinaCoreKernel(
         aiRouter = coreAiRouterBridge,
@@ -292,6 +348,20 @@ class AfrinaContainer(context: Context) {
         securityPolicyEngine = coreSecurityPolicyEngine,
         secretVaultPort = vaultCryptoManager,
         externalAppGateway = coreExternalAppGateway,
+        multimodalEngine = multimodalEngine,
+        creativePreProductionEngine = creativePreProductionEngine,
+        videoGenerationOrchestrator = videoGenerationOrchestrator,
+        mediaCompositionEngine = mediaCompositionEngine,
+    )
+
+    val coreRuntime: AfrinaCoreRuntime
+        get() = coreKernel
+
+    val afrinaSdkFactory: AfrinaSdkFactory = AfrinaSdkFactory(coreKernel)
+
+    val faceCardCoreBridge = FaceCardCoreBridge(
+        externalAppGateway = coreExternalAppGateway,
+        sdkFactory = afrinaSdkFactory,
     )
 
     val mediaStoragePort: MediaStoragePort = LocalPrivateMediaStorage(context)
@@ -303,6 +373,8 @@ class AfrinaContainer(context: Context) {
     init {
         appScope.launch {
             SeedDataInitializer.ensureSeeded(database)
+            masterMemoryManager.hydrateFromPersistence()
+            coreWorkflowOrchestrator.hydrateAndRecoverInterruptedRuns()
         }
         appScope.launch {
             preferencesRepository.observePreferences().collect { prefs ->

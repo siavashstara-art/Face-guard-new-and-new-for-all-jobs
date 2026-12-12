@@ -1,5 +1,6 @@
 package com.example.afrina.core.data.repository
 
+import com.afrina.core.security.CoreAuditRedactor
 import com.example.afrina.core.data.local.AfrinaDatabase
 import com.example.afrina.core.data.local.AgentActivityEntity
 import com.example.afrina.core.data.local.ApprovalRequestEntity
@@ -570,10 +571,10 @@ class LocalNotificationRepository(
         db.auditLogDao().insert(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID().toString().take(8)}",
-                actor = actor,
-                action = action,
-                target = target,
-                outcome = outcome,
+                actor = CoreAuditRedactor.redactSecrets(actor),
+                action = CoreAuditRedactor.redactSecrets(action),
+                target = CoreAuditRedactor.redactSecrets(target),
+                outcome = CoreAuditRedactor.redactSecrets(outcome),
                 timestampEpochMs = System.currentTimeMillis(),
             )
         )

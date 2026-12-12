@@ -576,6 +576,7 @@ class PersonaIdentityEngine(
                 preferenceKey = null,
                 verifiedExperienceCount = if (ownerDirect) 1 else 0,
                 updatedAtEpochMs = now,
+                tenantKey = tenantScope.key,
             )
             if (database != null) {
                 database.sharedMemoryDao().insert(created.toEntity(tenantScope.key))
@@ -662,6 +663,14 @@ class PersonaIdentityEngine(
             recordAudit(tenantScope.key, "TENANT_MEMORY_DELETED", memoryId, "DELETED")
         }
         Result.success(deleted)
+    }
+
+    override suspend fun getPersonaConfiguration(
+        tenantScope: TenantScope,
+        persona: AfrinaPersona,
+    ): PersonaIdentityConfiguration? = mutex.withLock {
+        val state = tenants[tenantScope.key] ?: return@withLock null
+        state.configs[persona]
     }
 
     private fun requireActiveTenantLocked(tenantScope: TenantScope): Result<MutableTenantState> {
@@ -1156,6 +1165,16 @@ private fun SharedMemoryEntry.toEntity(tenantKey: String): SharedMemoryEntity = 
     preferenceKey = preferenceKey,
     verifiedExperienceCount = verifiedExperienceCount,
     updatedAtEpochMs = updatedAtEpochMs,
+    memoryScope = memoryScope.name,
+    appId = appId,
+    userId = userId,
+    sessionId = sessionId,
+    summaryTitle = summaryTitle,
+    tokenCountEstimate = tokenCountEstimate,
+    importanceScore = importanceScore,
+    embeddingVectorCsv = embeddingVector?.joinToString(","),
+    embeddingModelId = embeddingModelId,
+    expiresAtEpochMs = expiresAtEpochMs,
 )
 
 private fun SharedMemoryEntity.toDomain(): SharedMemoryEntry = SharedMemoryEntry(
@@ -1177,6 +1196,18 @@ private fun SharedMemoryEntity.toDomain(): SharedMemoryEntry = SharedMemoryEntry
     preferenceKey = preferenceKey,
     verifiedExperienceCount = verifiedExperienceCount,
     updatedAtEpochMs = updatedAtEpochMs,
+    tenantKey = tenantKey,
+    appId = appId,
+    userId = userId,
+    sessionId = sessionId,
+    memoryScope = runCatching { com.afrina.core.memory.CoreMemoryScope.valueOf(memoryScope) }
+        .getOrDefault(com.afrina.core.memory.CoreMemoryScope.USER_LONG_TERM),
+    summaryTitle = summaryTitle,
+    tokenCountEstimate = tokenCountEstimate,
+    importanceScore = importanceScore,
+    embeddingVector = embeddingVectorCsv?.split(",")?.mapNotNull { it.toDoubleOrNull() },
+    embeddingModelId = embeddingModelId,
+    expiresAtEpochMs = expiresAtEpochMs,
 )
 
 private fun DigitalTwinProfileEntity.toDomain(): DigitalTwinCustomizationProfile = DigitalTwinCustomizationProfile(

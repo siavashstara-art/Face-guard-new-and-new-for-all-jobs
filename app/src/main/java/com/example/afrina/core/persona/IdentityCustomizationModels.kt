@@ -26,6 +26,15 @@ sealed interface TenantScope {
             MasterOwner -> AfrinaEdition.MASTER_OWNER
             is Customer -> AfrinaEdition.CUSTOMER_STANDARD
         }
+
+    companion object {
+        fun fromKey(key: String): TenantScope =
+            if (key == MasterOwner.key) {
+                MasterOwner
+            } else {
+                Customer(key.removePrefix("tenant:customer:").ifBlank { "default" })
+            }
+    }
 }
 
 enum class SubjectAgePolicyStatus {

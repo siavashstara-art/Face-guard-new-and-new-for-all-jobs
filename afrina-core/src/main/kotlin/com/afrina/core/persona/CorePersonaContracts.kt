@@ -15,6 +15,21 @@ enum class CoreAffectiveSignal {
     OWNER_POSITIVE_FEEDBACK,
 }
 
+enum class CoreEmotionalCue {
+    CALM_NEUTRAL,
+    FOCUSED_TASK,
+    CURIOUS_ENTHUSIASTIC,
+    FRUSTRATED_OR_URGENT,
+    OVERWHELMED_OR_DISTRESSED,
+    GRATITUDE_OR_POSITIVE,
+}
+
+enum class CoreEscalationLevel {
+    NONE,
+    ELEVATED,
+    HIGH_DISTRESS,
+}
+
 data class CoreAffectiveStateSnapshot(
     val dopamineLike: Double = 0.55,
     val serotoninLike: Double = 0.65,
@@ -31,6 +46,45 @@ data class CoreAffectivePolicyConfig(
     val ownerLockFrozen: Boolean = false,
 )
 
+data class CoreApplicationAffectivePolicy(
+    val appId: String,
+    val enableEmotionSignalDetection: Boolean = true,
+    val allowToneAdaptation: Boolean = true,
+    val enableDistressDeEscalation: Boolean = true,
+    val persistEmotionalContextInMemory: Boolean = false,
+    val maxExpressiveness: Double = 0.75,
+    val defaultSupportiveWarmth: Double = 0.70,
+    val preferredResponseLength: String = "BALANCED",
+)
+
+data class CoreInferredEmotionalSignal(
+    val detectedCue: CoreEmotionalCue,
+    val confidence: Double,
+    val escalationLevel: CoreEscalationLevel,
+    val isInferredHypothesis: Boolean = true,
+    val isConfirmedFact: Boolean = false,
+    val nonDiagnosticNotice: String = "Inferred conversational tone cue only; not a factual assertion or medical/mental-health diagnosis.",
+)
+
+data class CoreConversationalToneGuidance(
+    val appId: String,
+    val persona: CorePersonaRole,
+    val recommendedToneLabel: String,
+    val deEscalationActive: Boolean,
+    val empathyLevel: Double,
+    val directnessLevel: Double,
+    val promptInstructionSummary: String,
+    val inferredSignal: CoreInferredEmotionalSignal,
+)
+
+data class CorePersonaApplicationPolicy(
+    val appId: String,
+    val allowedPersonas: Set<CorePersonaRole> = CorePersonaRole.entries.toSet(),
+    val allowDigitalTwin: Boolean = false,
+    val allowIdentityCustomization: Boolean = true,
+    val maxDataClassification: CoreDataClassification = CoreDataClassification.PROJECT_CODE,
+)
+
 data class CorePersonaInteractionRequest(
     val tenantNamespace: String,
     val persona: CorePersonaRole,
@@ -44,6 +98,9 @@ data class CorePersonaInteractionRequest(
     val explicitSensitiveDataAuthorized: Boolean = false,
     val allowLocalOpenWeight: Boolean = true,
     val useGuardianDigitalTwinIdentity: Boolean = false,
+    val appId: String = "afrina_core",
+    val sessionId: String? = null,
+    val preferredProviderIds: List<String> = emptyList(),
 )
 
 data class CorePersonaDelegationRequest(
@@ -77,6 +134,30 @@ interface CoreAffectiveRegulator {
     fun regulateHomeostasis(): CoreAffectiveStateSnapshot
     fun updatePolicy(config: CoreAffectivePolicyConfig): CoreAffectivePolicyConfig
     fun reset(): CoreAffectiveStateSnapshot
+
+    fun configureApplicationPolicy(policy: CoreApplicationAffectivePolicy): CoreApplicationAffectivePolicy = policy
+
+    fun analyzeTextAndBuildGuidance(
+        text: String,
+        appId: String = "afrina_core",
+        persona: CorePersonaRole = CorePersonaRole.COMPANION_EMPATHY,
+        tenantNamespace: String = "tenant:master_owner",
+    ): CoreConversationalToneGuidance = CoreConversationalToneGuidance(
+        appId = appId,
+        persona = persona,
+        recommendedToneLabel = "balanced_professional",
+        deEscalationActive = false,
+        empathyLevel = 0.6,
+        directnessLevel = 0.7,
+        promptInstructionSummary = "Maintain balanced, persona-consistent communication.",
+        inferredSignal = CoreInferredEmotionalSignal(
+            detectedCue = CoreEmotionalCue.CALM_NEUTRAL,
+            confidence = 0.5,
+            escalationLevel = CoreEscalationLevel.NONE,
+        ),
+    )
+
+    fun clearConversationContext(appId: String, tenantNamespace: String = "tenant:master_owner") {}
 }
 
 interface CoreGuardianDigitalTwinService {
@@ -86,12 +167,25 @@ interface CoreGuardianDigitalTwinService {
 }
 
 interface CorePersonaIdentityService {
-    fun activeCustomName(tenantNamespace: String, persona: CorePersonaRole): String?
-    fun rollbackRevision(tenantNamespace: String, persona: CorePersonaRole, targetVersion: Int): Result<Unit>
+    suspend fun activeCustomName(tenantNamespace: String, persona: CorePersonaRole): String?
+    suspend fun rollbackRevision(tenantNamespace: String, persona: CorePersonaRole, targetVersion: Int): Result<Unit>
 }
 
 interface CorePersonaOrchestrator {
     fun observeAffectiveSnapshot(): Flow<CoreAffectiveStateSnapshot>
     suspend fun interact(request: CorePersonaInteractionRequest): CoreAiRouteOutcome
     suspend fun delegate(request: CorePersonaDelegationRequest): CorePersonaDelegationOutcome
+
+    suspend fun selectPersona(
+        tenantNamespace: String,
+        appId: String,
+        persona: CorePersonaRole,
+    ): Result<CorePersonaRole> = Result.success(persona)
+
+    fun activePersona(tenantNamespace: String, appId: String): CorePersonaRole =
+        CorePersonaRole.COMPANION_EMPATHY
+
+    fun configureApplicationPolicy(policy: CorePersonaApplicationPolicy) {}
+
+    fun isPersonaAvailableForApp(appId: String, persona: CorePersonaRole): Boolean = true
 }

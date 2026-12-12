@@ -102,6 +102,21 @@ data class SharedMemoryEntry(
     val preferenceKey: String? = null,
     val verifiedExperienceCount: Int = 0,
     val updatedAtEpochMs: Long,
+    val tenantKey: String = "tenant:master_owner",
+    val appId: String = "afrina_core",
+    val userId: String = "founder",
+    val sessionId: String? = null,
+    val memoryScope: com.afrina.core.memory.CoreMemoryScope = when (layer) {
+        MemoryLayer.SHORT_TERM_WORKING -> com.afrina.core.memory.CoreMemoryScope.SESSION_SHORT_TERM
+        MemoryLayer.MEDIUM_TERM_EPISODIC_PROJECT -> com.afrina.core.memory.CoreMemoryScope.APPLICATION_PROJECT
+        MemoryLayer.LONG_TERM_SEMANTIC_PREFERENCE -> com.afrina.core.memory.CoreMemoryScope.USER_LONG_TERM
+    },
+    val summaryTitle: String? = null,
+    val tokenCountEstimate: Int = ((contentSummary.length / 4).coerceAtLeast(4)),
+    val importanceScore: Double = confidence,
+    val embeddingVector: List<Double>? = null,
+    val embeddingModelId: String? = null,
+    val expiresAtEpochMs: Long? = null,
 )
 
 /**

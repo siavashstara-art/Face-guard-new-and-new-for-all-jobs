@@ -1,5 +1,11 @@
 package com.example.afrina.core.ai
 
+import com.afrina.core.provider.AdapterRuntimeMode
+import com.afrina.core.provider.CoreAdapterStreamEvent
+import com.afrina.core.provider.ProviderErrorKind
+import com.afrina.core.provider.ProviderHealthReport
+import com.afrina.core.provider.ProviderHealthState
+import com.afrina.core.provider.ProviderLifecycleState
 import com.example.afrina.core.model.AiModality
 import com.example.afrina.core.model.AiModelDescriptor
 import com.example.afrina.core.model.ProviderQuotaStatus
@@ -8,6 +14,8 @@ import com.example.afrina.core.model.ProviderTier
 import com.example.afrina.core.model.TaskComplexity
 import com.example.afrina.core.model.TaskRoutingRequest
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 sealed interface AdapterCallResult {
     data class Success(
@@ -16,10 +24,26 @@ sealed interface AdapterCallResult {
         val inputTokens: Int,
         val outputTokens: Int,
         val isSimulatedExecution: Boolean,
+        val latencyMs: Long = 0L,
     ) : AdapterCallResult
 
-    data class QuotaExhausted(val reason: String) : AdapterCallResult
-    data class Unavailable(val reason: String) : AdapterCallResult
+    data class QuotaExhausted(
+        val reason: String,
+        val errorKind: ProviderErrorKind = ProviderErrorKind.RATE_LIMITED_QUOTA,
+        val isRetryable: Boolean = false,
+    ) : AdapterCallResult
+
+    data class Unavailable(
+        val reason: String,
+        val errorKind: ProviderErrorKind = ProviderErrorKind.SERVER_ERROR,
+        val isRetryable: Boolean = true,
+        val httpStatusCode: Int? = null,
+    ) : AdapterCallResult
+
+    data class Unconfigured(
+        val reason: String,
+        val errorKind: ProviderErrorKind = ProviderErrorKind.UNAUTHENTICATED_OR_UNCONFIGURED,
+    ) : AdapterCallResult
 }
 
 /**
@@ -32,10 +56,87 @@ interface AiProviderAdapter {
     val tier: ProviderTier
     val retentionPolicy: ProviderRetentionPolicy
     val models: List<AiModelDescriptor>
+    val runtimeMode: AdapterRuntimeMode
+        get() = AdapterRuntimeMode.SIMULATED_SANDBOX
+    val supportsStreaming: Boolean
+        get() = false
+
     fun quotaStatus(): ProviderQuotaStatus
     fun setSimulatedQuotaRemaining(remaining: Int)
     fun setSimulatedHealthy(healthy: Boolean)
+    suspend fun initialize() {}
+    suspend fun shutdown() {}
+
+    suspend fun checkHealth(): ProviderHealthReport {
+        val status = quotaStatus()
+        val healthState = when {
+            runtimeMode == AdapterRuntimeMode.UNCONFIGURED -> ProviderHealthState.UNCONFIGURED
+            !status.isAvailable -> ProviderHealthState.UNHEALTHY
+            else -> ProviderHealthState.HEALTHY
+        }
+        return ProviderHealthReport(
+            providerId = providerId,
+            displayName = displayName,
+            runtimeMode = runtimeMode,
+            lifecycleState = if (runtimeMode == AdapterRuntimeMode.UNCONFIGURED) {
+                ProviderLifecycleState.REGISTERED
+            } else {
+                ProviderLifecycleState.ACTIVE
+            },
+            healthState = healthState,
+            supportsStreaming = supportsStreaming,
+            lastLatencyMs = models.minOfOrNull { it.avgLatencyMs.toLong() },
+            lastErrorMessage = if (!status.isAvailable) status.noteEn else null,
+            lastCheckedEpochMs = System.currentTimeMillis(),
+        )
+    }
+
     suspend fun invoke(model: AiModelDescriptor, request: TaskRoutingRequest): AdapterCallResult
+
+    fun invokeStream(model: AiModelDescriptor, request: TaskRoutingRequest): Flow<CoreAdapterStreamEvent> = flow {
+        when (val res = invoke(model, request)) {
+            is AdapterCallResult.Success -> {
+                if (res.outputEn.isNotBlank() || res.outputFa.isNotBlank()) {
+                    emit(CoreAdapterStreamEvent.Delta(res.outputEn, res.outputFa, 0))
+                }
+                emit(
+                    CoreAdapterStreamEvent.Finished(
+                        com.afrina.core.provider.CoreAdapterCallResult.Success(
+                            outputEn = res.outputEn,
+                            outputFa = res.outputFa,
+                            inputTokens = res.inputTokens,
+                            outputTokens = res.outputTokens,
+                            isSimulatedExecution = res.isSimulatedExecution,
+                            latencyMs = res.latencyMs,
+                        )
+                    )
+                )
+            }
+            is AdapterCallResult.QuotaExhausted -> emit(
+                CoreAdapterStreamEvent.Finished(
+                    com.afrina.core.provider.CoreAdapterCallResult.QuotaExhausted(
+                        reason = res.reason,
+                        latencyMs = 0L,
+                    )
+                )
+            )
+            is AdapterCallResult.Unavailable -> emit(
+                CoreAdapterStreamEvent.Finished(
+                    com.afrina.core.provider.CoreAdapterCallResult.Unavailable(
+                        reason = res.reason,
+                        errorKind = res.errorKind,
+                        isRetryable = res.isRetryable,
+                        httpStatusCode = res.httpStatusCode,
+                    )
+                )
+            )
+            is AdapterCallResult.Unconfigured -> emit(
+                CoreAdapterStreamEvent.Finished(
+                    com.afrina.core.provider.CoreAdapterCallResult.Unconfigured(res.reason, res.errorKind)
+                )
+            )
+        }
+    }
 }
 
 /**

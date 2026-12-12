@@ -15,6 +15,7 @@ import kotlin.math.max
  */
 interface MicrophoneAudioCapturePort {
     val isCapturing: StateFlow<Boolean>
+    val isHardwareReady: Boolean get() = true
     suspend fun startCapture(frameDurationMs: Int = 20, sampleRateHz: Int = 16_000): Result<Unit>
     suspend fun stopCapture()
     fun frames(): Flow<AudioFramePacket>
@@ -23,6 +24,7 @@ interface MicrophoneAudioCapturePort {
 class PreparedUnconfiguredMicrophoneCapturePort : MicrophoneAudioCapturePort {
     private val capturing = MutableStateFlow(false)
     override val isCapturing: StateFlow<Boolean> = capturing.asStateFlow()
+    override val isHardwareReady: Boolean = false
 
     override suspend fun startCapture(frameDurationMs: Int, sampleRateHz: Int): Result<Unit> =
         Result.failure(
@@ -123,6 +125,7 @@ interface SpeechToTextEngine {
     suspend fun pushAudioFrame(sessionId: String, frame: AudioFramePacket): Result<SpeechRecognitionPartial?>
     suspend fun finalizeUtterance(sessionId: String): Result<SpeechRecognitionFinal>
     suspend fun cancelStream(sessionId: String)
+    fun partialResults(): Flow<SpeechRecognitionPartial> = emptyFlow()
 }
 
 class PreparedUnconfiguredSpeechToTextEngine : SpeechToTextEngine {

@@ -4,6 +4,8 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.afrina.core.security.CoreAuthTokenState
+import com.afrina.core.security.CoreTokenLifecycleRecord
 import com.example.afrina.core.domain.VaultCryptoManager
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
@@ -13,8 +15,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Hardware-backed Android Keystore AES-256-GCM vault for local sensitive tokens.
- * Phase 0 stores encrypted ciphertext + IV in private SharedPreferences; keys never leave Keystore.
+ * Hardware-backed Android Keystore AES-256-GCM vault for local sensitive tokens & data encryption.
+ * Enforces token expiration and revocation checks (fail-closed); keys never leave Keystore.
  */
 class AndroidKeystoreVault(private val context: Context) : VaultCryptoManager {
 
@@ -29,25 +31,72 @@ class AndroidKeystoreVault(private val context: Context) : VaultCryptoManager {
         }.getOrDefault(false)
 
     override fun hasStoredCredential(alias: String): Boolean =
-        prefs.contains(keyFor(alias)) && prefs.contains(ivFor(alias))
+        prefs.contains(keyFor(alias)) &&
+            prefs.contains(ivFor(alias)) &&
+            !prefs.getBoolean(revokedFor(alias), false)
 
     override fun storeEncryptedCredential(alias: String, plaintext: String): Result<Unit> =
-        runCatching {
-            require(plaintext.isNotBlank()) { "Credential cannot be blank" }
-            val secretKey = getOrCreateSecretKey()
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
-            val iv = cipher.iv
-            val ciphertext = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
+        storeEncryptedCredentialWithExpiry(alias, plaintext, expiresAtEpochMs = null)
 
-            prefs.edit()
-                .putString(keyFor(alias), Base64.encodeToString(ciphertext, Base64.NO_WRAP))
-                .putString(ivFor(alias), Base64.encodeToString(iv, Base64.NO_WRAP))
-                .apply()
+    fun storeEncryptedCredentialWithExpiry(
+        alias: String,
+        plaintext: String,
+        expiresAtEpochMs: Long? = null,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): Result<Unit> = runCatching {
+        require(alias.isNotBlank()) { "Credential alias cannot be blank" }
+        require(plaintext.isNotBlank()) { "Credential cannot be blank" }
+        val secretKey = getOrCreateSecretKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
+
+        val editor = prefs.edit()
+            .putString(keyFor(alias), Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+            .putString(ivFor(alias), Base64.encodeToString(iv, Base64.NO_WRAP))
+            .putLong(issuedFor(alias), nowEpochMs)
+            .putBoolean(revokedFor(alias), false)
+        if (expiresAtEpochMs != null) {
+            editor.putLong(expiresFor(alias), expiresAtEpochMs)
+        } else {
+            editor.remove(expiresFor(alias))
         }
+        editor.apply()
+    }
+
+    fun getCredentialMetadata(alias: String): CoreTokenLifecycleRecord? {
+        if (!prefs.contains(keyFor(alias))) return null
+        val issuedAt = prefs.getLong(issuedFor(alias), 0L)
+        val expiresAt = if (prefs.contains(expiresFor(alias))) prefs.getLong(expiresFor(alias), 0L) else null
+        val revoked = prefs.getBoolean(revokedFor(alias), false)
+        return CoreTokenLifecycleRecord(
+            alias = alias,
+            issuedAtEpochMs = issuedAt,
+            expiresAtEpochMs = expiresAt,
+            revoked = revoked,
+        )
+    }
+
+    fun isCredentialValid(alias: String, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        val meta = getCredentialMetadata(alias) ?: return false
+        return meta.stateAt(nowEpochMs) == CoreAuthTokenState.VALID
+    }
+
+    fun revokeCredential(alias: String) {
+        prefs.edit()
+            .putBoolean(revokedFor(alias), true)
+            .remove(keyFor(alias))
+            .remove(ivFor(alias))
+            .apply()
+    }
 
     override fun readDecryptedCredentialMasked(alias: String): String? =
+        readDecryptedCredentialMasked(alias, nowEpochMs = System.currentTimeMillis())
+
+    fun readDecryptedCredentialMasked(alias: String, nowEpochMs: Long): String? =
         runCatching {
+            if (!isCredentialValid(alias, nowEpochMs)) return null
             val encryptedB64 = prefs.getString(keyFor(alias), null) ?: return null
             val ivB64 = prefs.getString(ivFor(alias), null) ?: return null
             val secretKey = getOrCreateSecretKey()
@@ -67,10 +116,14 @@ class AndroidKeystoreVault(private val context: Context) : VaultCryptoManager {
 
     /**
      * Resolves decrypted token strictly in memory for config-gated HTTPS transport authorization.
-     * Never pass this return value to logs, UI, or Room persistence.
+     * Fails closed when revoked or expired. Never pass this return value to logs, UI, or Room persistence.
      */
-    internal fun readRuntimeCredentialForTransport(alias: String): String? =
+    internal fun readRuntimeCredentialForTransport(
+        alias: String,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): String? =
         runCatching {
+            if (!isCredentialValid(alias, nowEpochMs)) return null
             val encryptedB64 = prefs.getString(keyFor(alias), null) ?: return null
             val ivB64 = prefs.getString(ivFor(alias), null) ?: return null
             val secretKey = getOrCreateSecretKey()
@@ -83,8 +136,38 @@ class AndroidKeystoreVault(private val context: Context) : VaultCryptoManager {
             ).takeIf { it.isNotBlank() }
         }.getOrNull()
 
+    /**
+     * Encrypts sensitive local data blobs (such as private user memories/notes) with AES-256-GCM.
+     * Format: `v1:<iv_b64>:<ciphertext_b64>`
+     */
+    fun encryptSensitiveData(plaintext: String): Result<String> = runCatching {
+        val secretKey = getOrCreateSecretKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val ctB64 = Base64.encodeToString(cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8)), Base64.NO_WRAP)
+        "v1:$ivB64:$ctB64"
+    }
+
+    fun decryptSensitiveData(cipherPackage: String): Result<String> = runCatching {
+        val parts = cipherPackage.split(':')
+        require(parts.size == 3 && parts[0] == "v1") { "Invalid encrypted payload envelope" }
+        val iv = Base64.decode(parts[1], Base64.NO_WRAP)
+        val ct = Base64.decode(parts[2], Base64.NO_WRAP)
+        val secretKey = getOrCreateSecretKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+        String(cipher.doFinal(ct), StandardCharsets.UTF_8)
+    }
+
     override fun deleteCredential(alias: String) {
-        prefs.edit().remove(keyFor(alias)).remove(ivFor(alias)).apply()
+        prefs.edit()
+            .remove(keyFor(alias))
+            .remove(ivFor(alias))
+            .remove(issuedFor(alias))
+            .remove(expiresFor(alias))
+            .remove(revokedFor(alias))
+            .apply()
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
@@ -107,6 +190,9 @@ class AndroidKeystoreVault(private val context: Context) : VaultCryptoManager {
 
     private fun keyFor(alias: String) = "enc_$alias"
     private fun ivFor(alias: String) = "iv_$alias"
+    private fun issuedFor(alias: String) = "issued_$alias"
+    private fun expiresFor(alias: String) = "exp_$alias"
+    private fun revokedFor(alias: String) = "rev_$alias"
 
     private companion object {
         const val KEYSTORE_PROVIDER = "AndroidKeyStore"

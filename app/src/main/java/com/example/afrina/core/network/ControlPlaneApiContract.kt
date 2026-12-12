@@ -1,12 +1,14 @@
 package com.example.afrina.core.network
 
 import com.squareup.moshi.JsonClass
+import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 @JsonClass(generateAdapter = true)
@@ -34,7 +36,7 @@ data class ApprovalDecisionDto(
 
 /**
  * Provider-independent HTTP contract for the future self-hosted Linux VPS Control Plane.
- * Phase 0 defines the typed API contract without requiring a live VPS connection.
+ * Defines the typed API contract without requiring a live VPS connection.
  */
 interface ControlPlaneApiContract {
     @GET("v1/system/health")
@@ -54,7 +56,21 @@ interface ControlPlaneApiContract {
 }
 
 object SecureHttpClientFactory {
-    fun createClient(enableBodyLogs: Boolean = false): OkHttpClient {
+    fun requireHttpsUri(rawUrl: String): URI {
+        val uri = URI(rawUrl.trim())
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        require(scheme == "https") {
+            "Cleartext '$scheme' network transport rejected; HTTPS is mandatory."
+        }
+        val host = uri.host?.lowercase().orEmpty()
+        require(host.isNotBlank()) { "HTTPS URL must define a valid host." }
+        return uri
+    }
+
+    fun createClient(
+        enableBodyLogs: Boolean = false,
+        enforceHttpsOnly: Boolean = true,
+    ): OkHttpClient {
         val logging = HttpLoggingInterceptor().apply {
             level = if (enableBodyLogs) {
                 HttpLoggingInterceptor.Level.BASIC
@@ -63,12 +79,26 @@ object SecureHttpClientFactory {
             }
             redactHeader("Authorization")
             redactHeader("X-Afrina-Signature")
+            redactHeader("X-Api-Key")
+            redactHeader("Cookie")
         }
-        return OkHttpClient.Builder()
+        val builder = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .addInterceptor(logging)
-            .build()
+        if (enforceHttpsOnly) {
+            builder.connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+            builder.addInterceptor { chain ->
+                val req = chain.request()
+                if (!req.isHttps) {
+                    throw SecurityException("Blocked cleartext HTTP request to '${req.url.host}'; HTTPS required.")
+                }
+                chain.proceed(req)
+            }
+        }
+        return builder.build()
     }
 }

@@ -74,6 +74,8 @@ class AfrinaDatabaseMigrationTest {
                 AfrinaDatabase.MIGRATION_1_2,
                 AfrinaDatabase.MIGRATION_2_3,
                 AfrinaDatabase.MIGRATION_3_4,
+                AfrinaDatabase.MIGRATION_4_5,
+                AfrinaDatabase.MIGRATION_5_6,
             )
             .allowMainThreadQueries()
             .build()
@@ -176,6 +178,8 @@ class AfrinaDatabaseMigrationTest {
             .addMigrations(
                 AfrinaDatabase.MIGRATION_2_3,
                 AfrinaDatabase.MIGRATION_3_4,
+                AfrinaDatabase.MIGRATION_4_5,
+                AfrinaDatabase.MIGRATION_5_6,
             )
             .allowMainThreadQueries()
             .build()

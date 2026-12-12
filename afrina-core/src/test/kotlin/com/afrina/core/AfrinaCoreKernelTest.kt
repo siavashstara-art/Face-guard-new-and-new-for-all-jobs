@@ -48,6 +48,7 @@ import com.afrina.core.workflow.WorkflowRunStatus
 import com.afrina.core.workflow.WorkflowStepKind
 import com.afrina.core.workflow.WorkflowStepSpec
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,7 +113,7 @@ class AfrinaCoreKernelTest {
         }
 
     @Test
-    fun `remote http provider adapter fails closed when unconfigured or SSRF target, and succeeds only with live server`() = runTest {
+    fun `remote http provider adapter fails closed when unconfigured or SSRF target, and succeeds only with live server`() = runBlocking {
         val model = CoreAiModelDescriptor(
             modelId = "remote/coder-v1",
             providerId = "remote-proxy",

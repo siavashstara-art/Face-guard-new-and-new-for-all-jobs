@@ -1,10 +1,15 @@
 plugins {
     id("org.jetbrains.kotlin.jvm")
+    id("maven-publish")
 }
+
+group = "com.afrina.sdk"
+version = "1.0.0"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
+    withSourcesJar()
 }
 
 kotlin {
@@ -20,4 +25,15 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("afrinaCore") {
+            from(components["java"])
+            groupId = "com.afrina.sdk"
+            artifactId = "afrina-core"
+            version = "1.0.0"
+        }
+    }
 }

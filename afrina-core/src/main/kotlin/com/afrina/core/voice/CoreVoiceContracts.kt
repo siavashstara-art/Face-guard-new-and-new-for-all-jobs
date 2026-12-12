@@ -2,6 +2,7 @@ package com.afrina.core.voice
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.math.log10
 import kotlin.math.max
 
@@ -11,6 +12,31 @@ enum class CoreVoiceVadDecision {
     SPEECH_ACTIVE,
     PAUSE_HOLDING,
     END_OF_TURN,
+}
+
+enum class CoreAudioSessionState {
+    IDLE,
+    PERMISSION_REQUIRED,
+    LISTENING,
+    THINKING,
+    SPEAKING,
+    INTERRUPTED,
+    PAUSED_ERROR,
+    CANCELLED,
+}
+
+data class CoreVoiceSessionHandle(
+    val sessionId: String,
+    val personaName: String,
+    val localeTag: String,
+    val state: CoreAudioSessionState,
+    val micHardwareReady: Boolean,
+    val sttConfigured: Boolean,
+    val ttsConfigured: Boolean,
+)
+
+fun interface CoreAudioPermissionChecker {
+    fun hasRecordAudioPermission(): Boolean
 }
 
 data class CoreAudioFrame(
@@ -81,6 +107,7 @@ data class CoreSpeechOutputResult(
  */
 interface CoreMicrophoneCapturePort {
     val isCapturing: StateFlow<Boolean>
+    val isHardwareReady: Boolean get() = true
     suspend fun startCapture(frameDurationMs: Int = 20, sampleRateHz: Int = 16_000): Result<Unit>
     suspend fun stopCapture()
     fun frames(): Flow<CoreAudioFrame>
@@ -99,6 +126,7 @@ interface CoreSpeechToTextPort {
     suspend fun pushAudioFrame(sessionId: String, frame: CoreAudioFrame): Result<CoreSpeechPartial?>
     suspend fun finalizeUtterance(sessionId: String): Result<CoreSpeechFinal>
     suspend fun cancelStream(sessionId: String)
+    fun partialResults(): Flow<CoreSpeechPartial> = emptyFlow()
 }
 
 interface CoreSpeechOutputPort {
@@ -112,6 +140,12 @@ interface CoreSpeechOutputPort {
 interface CoreVoiceConversationEngine {
     fun runtimeCapabilitiesSummary(): VoiceEngineCapabilitySummary
     suspend fun interruptActiveOutput(reason: String = "Interrupted"): Boolean
+    suspend fun stopVoiceSession(tenantNamespace: String = "tenant:master_owner") {}
+    suspend fun cancelVoiceSession(
+        tenantNamespace: String = "tenant:master_owner",
+        reason: String = "Voice session cancelled",
+    ): Boolean = false
+    fun activeSessionHandle(tenantNamespace: String = "tenant:master_owner"): CoreVoiceSessionHandle? = null
 }
 
 data class VoiceEngineCapabilitySummary(

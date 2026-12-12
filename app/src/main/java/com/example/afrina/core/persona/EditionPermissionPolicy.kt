@@ -55,4 +55,33 @@ object EditionPermissionPolicy {
             }
         }
     }
+
+    fun evaluateExternalAppCapability(
+        appId: String,
+        edition: AfrinaEdition,
+        requestedTenantKey: String,
+        appBoundTenantKey: String,
+        capability: CustomerWorkspaceCapability,
+    ): DevelopmentPermissionDecision {
+        if (edition == AfrinaEdition.CUSTOMER_STANDARD && requestedTenantKey != appBoundTenantKey) {
+            return DevelopmentPermissionDecision.Denied(
+                reasonEn = "App '$appId' blocked from accessing external tenant '$requestedTenantKey'.",
+                reasonFa = "اپلیکیشن '$appId' مجاز به دسترسی به فضای '$requestedTenantKey' نیست.",
+            )
+        }
+        return when (capability) {
+            CustomerWorkspaceCapability.MODIFY_AFRINA_CORE,
+            CustomerWorkspaceCapability.MODIFY_LICENSING,
+            CustomerWorkspaceCapability.MODIFY_SECURITY_CONTROLS,
+            CustomerWorkspaceCapability.MODIFY_INTERNAL_EXECUTION_POLICIES,
+            CustomerWorkspaceCapability.ACCESS_MASTER_OR_OTHER_TENANT -> DevelopmentPermissionDecision.Denied(
+                reasonEn = "External applications can never modify AFRINA core, licensing, security controls, or access other tenants.",
+                reasonFa = "اپلیکیشن‌های خارجی هرگز اجازه تغییر هسته آفرینا، مجوزها، کنترل‌های امنیتی یا دسترسی به سایر مستأجرها را ندارند.",
+            )
+            else -> DevelopmentPermissionDecision.Allowed(
+                reasonEn = "Capability ${capability.name} permitted for '$appId' within tenant '$appBoundTenantKey'.",
+                reasonFa = "قابلیت ${capability.name} در محدوده ایزوله '$appBoundTenantKey' مجاز است.",
+            )
+        }
+    }
 }

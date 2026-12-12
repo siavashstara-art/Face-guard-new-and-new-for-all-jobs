@@ -1,6 +1,9 @@
 package com.example.afrina.core.voice
 
+import com.afrina.core.security.CoreAuditRedactor
+import com.afrina.core.voice.CoreAudioSessionState
 import com.afrina.core.voice.CoreVoiceConversationEngine
+import com.afrina.core.voice.CoreVoiceSessionHandle
 import com.afrina.core.voice.VoiceEngineCapabilitySummary
 import com.example.afrina.core.data.local.AuditLogDao
 import com.example.afrina.core.data.local.AuditLogEntity
@@ -18,10 +21,16 @@ import com.example.afrina.core.persona.PersonaProfile
 import com.example.afrina.core.persona.SubjectAgePolicyStatus
 import com.example.afrina.core.persona.TenantScope
 import com.example.afrina.core.persona.VoiceCustomizationConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -49,11 +58,12 @@ class RealTimeVoiceConversationEngine(
     private val auditLogDao: AuditLogDao? = null,
     private val deviceProfile: DeviceAudioCapabilityProfile = DeviceAudioCapabilityProfile(),
     private val defaultProfiles: Map<AfrinaPersona, PersonaProfile> = PersonaCatalog.defaultProfiles(),
+    private val engineScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : VoiceConversationRepository, CoreVoiceConversationEngine {
 
     override fun runtimeCapabilitiesSummary(): VoiceEngineCapabilitySummary =
         VoiceEngineCapabilitySummary(
-            microphoneHardwareReady = micCapturePort !is PreparedUnconfiguredMicrophoneCapturePort,
+            microphoneHardwareReady = micCapturePort.isHardwareReady,
             sttConfigured = speechToTextEngine.isConfigured,
             ttsConfigured = speechOutputPort.isSynthesisEngineConfigured,
             vadReady = true,
@@ -66,14 +76,47 @@ class RealTimeVoiceConversationEngine(
             reason = reason,
         )
 
+    override suspend fun stopVoiceSession(tenantNamespace: String) {
+        stopVoiceListening(TenantScope.fromKey(tenantNamespace))
+    }
+
+    override suspend fun cancelVoiceSession(tenantNamespace: String, reason: String): Boolean =
+        cancelVoiceSession(TenantScope.fromKey(tenantNamespace), reason)
+
+    override fun activeSessionHandle(tenantNamespace: String): CoreVoiceSessionHandle? {
+        val state = tenants[TenantScope.fromKey(tenantNamespace).key] ?: return null
+        val sid = state.activeSessionId ?: return null
+        val mappedState = when (state.audioState) {
+            ConversationAudioState.IDLE -> CoreAudioSessionState.IDLE
+            ConversationAudioState.PERMISSION_REQUIRED -> CoreAudioSessionState.PERMISSION_REQUIRED
+            ConversationAudioState.LISTENING -> CoreAudioSessionState.LISTENING
+            ConversationAudioState.THINKING -> CoreAudioSessionState.THINKING
+            ConversationAudioState.SPEAKING -> CoreAudioSessionState.SPEAKING
+            ConversationAudioState.INTERRUPTED -> CoreAudioSessionState.INTERRUPTED
+            ConversationAudioState.PAUSED_ERROR -> CoreAudioSessionState.PAUSED_ERROR
+        }
+        return CoreVoiceSessionHandle(
+            sessionId = sid,
+            personaName = state.activePersona.name,
+            localeTag = state.activeLocaleTag,
+            state = mappedState,
+            micHardwareReady = micCapturePort.isHardwareReady,
+            sttConfigured = speechToTextEngine.isConfigured,
+            ttsConfigured = speechOutputPort.isSynthesisEngineConfigured,
+        )
+    }
+
     private class MutableVoiceTenantState(
         val tenantScope: TenantScope,
         var permissionState: MicrophonePermissionState = MicrophonePermissionState.NOT_REQUESTED,
         var audioState: ConversationAudioState = ConversationAudioState.IDLE,
         var activePersona: AfrinaPersona = AfrinaPersona.COMPANION_EMPATHY,
         var activeLocaleTag: String = "fa-IR",
+        var activeSessionId: String? = null,
         var activeSttSessionId: String? = null,
         var activeTurnLock: TurnOwnershipLock? = null,
+        var hardwareCollectorJob: Job? = null,
+        var partialCollectorJob: Job? = null,
         val interruptedTurnIds: MutableSet<String> = mutableSetOf(),
         var lastVadEvaluation: VadEvaluation? = null,
         var livePartialTranscript: SpeechRecognitionPartial? = null,
@@ -147,6 +190,9 @@ class RealTimeVoiceConversationEngine(
                 )
             }
             vadDetector.reset()
+            tenant.hardwareCollectorJob?.cancel()
+            tenant.partialCollectorJob?.cancel()
+            tenant.activeSessionId = "vses-${UUID.randomUUID().toString().take(8)}"
             tenant.activePersona = persona
             tenant.activeLocaleTag = normalizedLocale
             tenant.livePartialTranscript = null
@@ -156,18 +202,70 @@ class RealTimeVoiceConversationEngine(
             Unit
         }
 
+        // Start live hardware capture only when a real hardware-backed mic port is attached
+        if (micCapturePort.isHardwareReady) {
+            val captureResult = micCapturePort.startCapture()
+            if (captureResult.isFailure) {
+                val err = captureResult.exceptionOrNull() ?: IllegalStateException("Microphone hardware capture failed.")
+                mutex.withLock {
+                    val tenant = getOrCreateTenantLocked(tenantScope)
+                    tenant.audioState = if (err is SecurityException) {
+                        ConversationAudioState.PERMISSION_REQUIRED
+                    } else {
+                        ConversationAudioState.PAUSED_ERROR
+                    }
+                    tenant.statusNotice = err.message ?: "Microphone capture error"
+                    publishLocked()
+                }
+                return Result.failure(err)
+            }
+            val collectorJob = engineScope.launch {
+                try {
+                    micCapturePort.frames().collect { frame ->
+                        processMicrophoneFrame(tenantScope, frame)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                }
+            }
+            mutex.withLock {
+                getOrCreateTenantLocked(tenantScope).hardwareCollectorJob = collectorJob
+            }
+        }
+
         // Open streaming STT session if a configured engine is attached; fail gracefully without breaking state tracking
         if (speechToTextEngine.isConfigured) {
             val sttResult = speechToTextEngine.beginStream(normalizedLocale)
             sttResult.onSuccess { sessionId ->
+                val partialJob = engineScope.launch {
+                    try {
+                        speechToTextEngine.partialResults().collect { partial ->
+                            mutex.withLock {
+                                val tenant = getOrCreateTenantLocked(tenantScope)
+                                if (tenant.activeSttSessionId == sessionId) {
+                                    tenant.livePartialTranscript = partial
+                                    publishLocked()
+                                }
+                            }
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    }
+                }
                 mutex.withLock {
                     val tenant = getOrCreateTenantLocked(tenantScope)
                     tenant.activeSttSessionId = sessionId
+                    tenant.partialCollectorJob = partialJob
                     publishLocked()
                 }
             }.onFailure { err ->
+                if (micCapturePort.isHardwareReady) {
+                    micCapturePort.stopCapture()
+                }
                 mutex.withLock {
                     val tenant = getOrCreateTenantLocked(tenantScope)
+                    tenant.hardwareCollectorJob?.cancel()
+                    tenant.hardwareCollectorJob = null
                     tenant.audioState = ConversationAudioState.PAUSED_ERROR
                     tenant.statusNotice = err.message ?: "STT initialization failed"
                     publishLocked()
@@ -176,6 +274,75 @@ class RealTimeVoiceConversationEngine(
             }
         }
         return Result.success(beginResult)
+    }
+
+    override suspend fun stopVoiceListening(tenantScope: TenantScope) {
+        val sttId = mutex.withLock {
+            val tenant = getOrCreateTenantLocked(tenantScope)
+            tenant.hardwareCollectorJob?.cancel()
+            tenant.hardwareCollectorJob = null
+            tenant.partialCollectorJob?.cancel()
+            tenant.partialCollectorJob = null
+            val sid = tenant.activeSttSessionId
+            tenant.activeSttSessionId = null
+            if (tenant.audioState == ConversationAudioState.LISTENING) {
+                tenant.audioState = ConversationAudioState.IDLE
+                tenant.statusNotice = "Listening stopped cleanly."
+            }
+            publishLocked()
+            sid
+        }
+        if (micCapturePort.isHardwareReady) {
+            micCapturePort.stopCapture()
+        }
+        if (sttId != null) {
+            speechToTextEngine.cancelStream(sttId)
+        }
+        recordAudit(
+            actor = tenantScope.key,
+            action = "VOICE_LISTENING_STOPPED",
+            target = sttId ?: "IDLE",
+            outcome = "STOPPED",
+        )
+    }
+
+    override suspend fun cancelVoiceSession(tenantScope: TenantScope, reason: String): Boolean {
+        val (sttId, activeTurn) = mutex.withLock {
+            val tenant = getOrCreateTenantLocked(tenantScope)
+            tenant.hardwareCollectorJob?.cancel()
+            tenant.hardwareCollectorJob = null
+            tenant.partialCollectorJob?.cancel()
+            tenant.partialCollectorJob = null
+            val sid = tenant.activeSttSessionId
+            tenant.activeSttSessionId = null
+            tenant.activeSessionId = null
+            val lock = tenant.activeTurnLock
+            if (lock != null) {
+                tenant.interruptedTurnIds += lock.activeTurnId
+                tenant.activeTurnLock = null
+            }
+            tenant.livePartialTranscript = null
+            tenant.audioState = ConversationAudioState.IDLE
+            tenant.statusNotice = reason
+            publishLocked()
+            sid to lock
+        }
+        if (micCapturePort.isHardwareReady) {
+            micCapturePort.stopCapture()
+        }
+        if (sttId != null) {
+            speechToTextEngine.cancelStream(sttId)
+        }
+        if (activeTurn != null) {
+            speechOutputPort.interruptPlayback()
+        }
+        recordAudit(
+            actor = tenantScope.key,
+            action = "VOICE_SESSION_CANCELLED",
+            target = activeTurn?.persona?.name ?: "SESSION",
+            outcome = reason.take(64),
+        )
+        return true
     }
 
     override suspend fun processMicrophoneFrame(
@@ -854,7 +1021,17 @@ class RealTimeVoiceConversationEngine(
         }
 
         // Transition lock from THINKING -> SPEAKING before calling output port (release mutex during playback)
-        val tuning = activeVoiceProfile.styleTunings.getValue(activeVoiceProfile.activeStyle)
+        val identityVoice = identityRepository?.getPersonaConfiguration(tenantScope, persona)?.voiceConfig
+        val baseTuning = activeVoiceProfile.styleTunings.getValue(activeVoiceProfile.activeStyle)
+        val tuning = if (identityVoice != null) {
+            baseTuning.copy(
+                pitchShift = identityVoice.pitchOffset,
+                speakingRate = identityVoice.speakingRate,
+            ).normalized()
+        } else {
+            baseTuning
+        }
+        val effectiveLocale = identityVoice?.preferredLocaleTag?.takeIf { it.isNotBlank() } ?: localeTag
         val offloadTarget = if (deviceProfile.offloadTtsAndCloningToServer) {
             ProcessingOffloadTarget.SERVER_ASSISTED_OFFLOAD
         } else {
@@ -881,7 +1058,7 @@ class RealTimeVoiceConversationEngine(
                 persona = persona,
                 textEn = replyEn,
                 textFa = replyFa,
-                localeTag = localeTag,
+                localeTag = effectiveLocale,
                 voiceProfile = activeVoiceProfile,
                 activeTuning = tuning,
                 offloadTarget = offloadTarget,
@@ -1048,10 +1225,10 @@ class RealTimeVoiceConversationEngine(
         auditLogDao?.insert(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID().toString().take(8)}",
-                actor = actor,
+                actor = CoreAuditRedactor.redactSecrets(actor),
                 action = action,
-                target = target,
-                outcome = outcome,
+                target = CoreAuditRedactor.redactSecrets(target),
+                outcome = CoreAuditRedactor.redactSecrets(outcome),
                 timestampEpochMs = System.currentTimeMillis(),
             )
         )

@@ -1,5 +1,8 @@
 package com.example.afrina.core.model
 
+import com.afrina.core.provider.ProviderErrorKind
+import com.afrina.core.routing.CoreExecutionPolicy
+
 enum class AfrinaPersona(
     val titleEn: String,
     val titleFa: String,
@@ -123,6 +126,9 @@ data class TaskRoutingRequest(
     val explicitSensitiveDataAuthorized: Boolean = false,
     val explicitPaidApprovalId: String? = null,
     val allowLocalOpenWeight: Boolean = true,
+    val preferredProviderIds: List<String> = emptyList(),
+    val preferredModelId: String? = null,
+    val executionPolicy: CoreExecutionPolicy = CoreExecutionPolicy(),
 )
 
 data class PaidInferenceProposal(
@@ -204,7 +210,19 @@ sealed interface AiRouteOutcome {
         val messageEn: String,
         val messageFa: String,
         val attemptedProviders: List<String>,
+        val errorKind: ProviderErrorKind = ProviderErrorKind.RATE_LIMITED_QUOTA,
     ) : AiRouteOutcome
+}
+
+sealed interface AiStreamEvent {
+    data class Delta(
+        val textDelta: String,
+        val providerId: String,
+        val modelId: String,
+        val isSimulated: Boolean = false,
+    ) : AiStreamEvent
+
+    data class Completed(val outcome: AiRouteOutcome) : AiStreamEvent
 }
 
 data class AiUsageLedgerEntry(

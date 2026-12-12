@@ -138,6 +138,44 @@ class GuardianDigitalTwinGuard(
         return Result.success(next)
     }
 
+    @Synchronized
+    fun revokeAllAuthorizations(clearSamples: Boolean = false): GuardianDigitalTwinState {
+        val current = stateFlow.value
+        val nextSamples = if (clearSamples) emptyList() else current.suppliedSamples.map {
+            it.copy(ownerAuthorized = false, privateVaultAlias = "[REVOKED]")
+        }
+        val revoked = current.copy(
+            isOwnerAuthorized = false,
+            identityAuthorized = false,
+            voiceCloneAuthorized = false,
+            avatarRenderAuthorized = false,
+            approvedIdentitySummary = null,
+            approvedCommunicationStyle = null,
+            suppliedSamples = nextSamples,
+            voiceCloneStatus = if (nextSamples.isEmpty()) {
+                TwinCapabilityStatus.NOT_CONFIGURED_REQUIRES_SUPPLIED_SAMPLES
+            } else {
+                TwinCapabilityStatus.AWAITING_OWNER_AUTHORIZATION
+            },
+            avatarRenderStatus = if (nextSamples.isEmpty()) {
+                TwinCapabilityStatus.NOT_CONFIGURED_REQUIRES_SUPPLIED_SAMPLES
+            } else {
+                TwinCapabilityStatus.AWAITING_OWNER_AUTHORIZATION
+            },
+        )
+        stateFlow.value = revoked
+        return revoked
+    }
+
+    @Synchronized
+    fun verifyCapabilityAuthorization(requireVoice: Boolean = false, requireAvatar: Boolean = false): Boolean {
+        val st = stateFlow.value
+        if (!st.isOwnerAuthorized || !st.identityAuthorized) return false
+        if (requireVoice && !st.voiceCloneAuthorized) return false
+        if (requireAvatar && !st.avatarRenderAuthorized) return false
+        return true
+    }
+
     private fun recomputeVoiceStatus(
         identityAuth: Boolean,
         voiceAuth: Boolean,

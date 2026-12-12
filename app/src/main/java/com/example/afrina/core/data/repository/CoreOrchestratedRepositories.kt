@@ -5,6 +5,7 @@ import com.afrina.core.agent.CoreAgentExecutor
 import com.afrina.core.agent.CoreAgentRole
 import com.afrina.core.agent.CoreAgentTaskRequest
 import com.afrina.core.security.CoreActorPrincipal
+import com.afrina.core.security.CoreAuditRedactor
 import com.afrina.core.workflow.CoreWorkflowOrchestrator
 import com.afrina.core.workflow.CoreWorkflowStepRunner
 import com.afrina.core.workflow.WorkflowDefinition
@@ -88,8 +89,8 @@ class CoreOrchestratedAgentRepository(
                 id = record.executionId,
                 projectId = projectId,
                 agentRole = role.name,
-                summaryEn = record.outputEn,
-                summaryFa = record.outputFa,
+                summaryEn = CoreAuditRedactor.redactSecrets(record.outputEn),
+                summaryFa = CoreAuditRedactor.redactSecrets(record.outputFa),
                 toolInvoked = "$toolPrefix:${record.toolEvaluated}",
                 state = execState.name,
                 timestampLabel = "Just now",
@@ -99,10 +100,10 @@ class CoreOrchestratedAgentRepository(
         db.auditLogDao().insert(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID().toString().take(8)}",
-                actor = "CoreAgent:${role.name}",
+                actor = CoreAuditRedactor.redactSecrets("CoreAgent:${role.name}"),
                 action = "CORE_AGENT_EXECUTED",
-                target = projectId,
-                outcome = "${record.status.name}(simulated=${record.isSimulated})",
+                target = CoreAuditRedactor.redactSecrets(projectId),
+                outcome = CoreAuditRedactor.redactSecrets("${record.status.name}(simulated=${record.isSimulated})"),
                 timestampEpochMs = now,
             )
         )
@@ -221,8 +222,8 @@ class CoreOrchestratedPipelineRepository(
                 id = "aud-${UUID.randomUUID().toString().take(8)}",
                 actor = "CoreWorkflowOrchestrator",
                 action = "WORKFLOW_BUILD_${run.status.name}",
-                target = "$projectName@$branch",
-                outcome = "mode=${run.mode.name};simulated=${run.isSimulated}",
+                target = CoreAuditRedactor.redactSecrets("$projectName@$branch"),
+                outcome = CoreAuditRedactor.redactSecrets("mode=${run.mode.name};simulated=${run.isSimulated}"),
                 timestampEpochMs = now,
             )
         )
@@ -273,8 +274,8 @@ class CoreOrchestratedPipelineRepository(
                 id = "aud-${UUID.randomUUID().toString().take(8)}",
                 actor = "CoreWorkflowOrchestrator",
                 action = "WORKFLOW_DEPLOY_${run.status.name}",
-                target = "$projectName -> ${target.name}",
-                outcome = "mode=${run.mode.name};simulated=${run.isSimulated}",
+                target = CoreAuditRedactor.redactSecrets("$projectName -> ${target.name}"),
+                outcome = CoreAuditRedactor.redactSecrets("mode=${run.mode.name};simulated=${run.isSimulated}"),
                 timestampEpochMs = now,
             )
         )

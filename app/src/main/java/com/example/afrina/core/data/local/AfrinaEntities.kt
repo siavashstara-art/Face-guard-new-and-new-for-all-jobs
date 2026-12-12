@@ -1,6 +1,8 @@
 package com.example.afrina.core.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "projects")
@@ -226,7 +228,13 @@ data class CustomerOnboardingEntity(
     val createdAtEpochMs: Long,
 )
 
-@Entity(tableName = "shared_memories")
+@Entity(
+    tableName = "shared_memories",
+    indices = [
+        Index(value = ["tenantKey", "appId", "userId"]),
+        Index(value = ["sessionId"]),
+    ],
+)
 data class SharedMemoryEntity(
     @PrimaryKey val id: String,
     val tenantKey: String,
@@ -244,5 +252,85 @@ data class SharedMemoryEntity(
     val projectId: String?,
     val preferenceKey: String?,
     val verifiedExperienceCount: Int,
+    val updatedAtEpochMs: Long,
+    @ColumnInfo(defaultValue = "USER_LONG_TERM")
+    val memoryScope: String = "USER_LONG_TERM",
+    @ColumnInfo(defaultValue = "afrina_core")
+    val appId: String = "afrina_core",
+    @ColumnInfo(defaultValue = "founder")
+    val userId: String = "founder",
+    val sessionId: String? = null,
+    val summaryTitle: String? = null,
+    @ColumnInfo(defaultValue = "16")
+    val tokenCountEstimate: Int = 16,
+    @ColumnInfo(defaultValue = "0.6")
+    val importanceScore: Double = 0.6,
+    val embeddingVectorCsv: String? = null,
+    val embeddingModelId: String? = null,
+    val expiresAtEpochMs: Long? = null,
+)
+
+@Entity(
+    tableName = "memory_summaries",
+    indices = [
+        Index(value = ["tenantKey", "appId", "userId"]),
+    ],
+)
+data class MemorySummaryEntity(
+    @PrimaryKey val summaryId: String,
+    val tenantKey: String,
+    val appId: String,
+    val userId: String,
+    val projectId: String?,
+    val sessionId: String?,
+    val layer: String,
+    val summaryText: String,
+    val coveredMemoryCount: Int,
+    val sourceMemoryIdsCsv: String,
+    val estimatedTokens: Int,
+    val createdAtEpochMs: Long,
+)
+
+@Entity(
+    tableName = "workflow_runs",
+    indices = [
+        Index(value = ["appId", "status"]),
+        Index(value = ["workflowId"]),
+    ],
+)
+data class WorkflowRunEntity(
+    @PrimaryKey val runId: String,
+    val workflowId: String,
+    val projectId: String,
+    val appId: String,
+    val startedByActorId: String,
+    val templateId: String?,
+    val mode: String,
+    val status: String,
+    val rollbackTriggered: Boolean,
+    val isSimulated: Boolean,
+    val definitionJson: String?,
+    val stepRecordsJson: String,
+    val approvedStepIdsCsv: String,
+    val contextVariablesJson: String,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+@Entity(
+    tableName = "workflow_schedules",
+    indices = [
+        Index(value = ["appId", "status"]),
+    ],
+)
+data class WorkflowScheduleEntity(
+    @PrimaryKey val scheduleId: String,
+    val workflowId: String,
+    val appId: String,
+    val kind: String,
+    val status: String,
+    val nextRunAtEpochMs: Long,
+    val intervalMs: Long?,
+    val lastRunId: String?,
     val updatedAtEpochMs: Long,
 )
